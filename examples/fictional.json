@@ -1,0 +1,9 @@
+{
+  "notice": "FICTIONAL: all agents, project details and values in this fixture are invented.",
+  "task": {"id": "fictional-cache", "title": "FICTIONAL cache experiment", "goal": "Choose a cache lifetime using invented observations."},
+  "decision": {"id": "fictional-decision-initial", "kind": "decision", "title": "FICTIONAL initial cache lifetime", "body": "FICTIONAL: use a 30-second cache lifetime to start the experiment."},
+  "lesson": {"id": "fictional-lesson-failure", "kind": "lesson", "title": "FICTIONAL failed cache approach", "body": "FICTIONAL: an unbounded cache retained stale entries; reject that approach."},
+  "handoff": {"summary": "FICTIONAL: initial decision and rejected approach recorded; agent-b should review.", "tried_failed": ["FICTIONAL: an unbounded cache served stale entries in the invented experiment."], "next": ["Clarify the wording, then record a changed conclusion using supersedes."]},
+  "updated_body": "FICTIONAL: initially use a 30-second cache lifetime; this is an experimental decision, not a measured fact.",
+  "replacement": {"id": "fictional-decision-revised", "kind": "decision", "title": "FICTIONAL revised cache lifetime", "body": "FICTIONAL: use a 10-second lifetime after invented observations showed stale entries at 30 seconds."}
+}

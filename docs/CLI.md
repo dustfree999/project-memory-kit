@@ -1,0 +1,420 @@
+# CLI 参考
+
+`memory.py` 是入口。项目根的 `memory.py` 启动器会转发到 `.agent-memory/memory.py`，按自身目录定位项目，不依赖当前工作目录。所有命令都只用 Python 标准库。
+
+## 调用方式
+
+在项目根目录，推荐使用根启动器：
+
+```bash
+python memory.py <command> [options]
+```
+
+根启动器由 `init` / `install` 生成；也可以直接用 `.agent-memory/memory.py`：
+
+```bash
+python .agent-memory/memory.py <command> [options]
+```
+
+或者进入 `.agent-memory/`：
+
+```bash
+cd .agent-memory
+python memory.py <command> [options]
+```
+
+POSIX 下还有 `./agent-memory`，Windows 下还有 `agent-memory.cmd`，它们都按自身目录定位项目。
+
+> 下文示例多用 `python .agent-memory/memory.py`，它在任何安装形态下都有效；根启动器生成后，可以用 `python memory.py` 替代。
+
+`memory.py` 根据自身位置推断项目根目录：如果文件在 `.agent-memory/` 里，项目根就是它的父目录。`--project-root` 可以显式指定一个**已经安装好**的项目的根目录，主要用于自动化和测试；它不是安装命令。
+
+全局参数必须放在子命令之前：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--project-root PATH` | 从脚本位置推断 | 指定项目根目录 |
+| `--actor NAME` | 环境变量 `AGENT_NAME`，否则 `unknown-agent` | 写入时记录是谁调用的 |
+
+示例：
+
+```bash
+python .agent-memory/memory.py --actor claude remember \
+  --kind fact --title "示例" --body "虚构内容"
+```
+
+## 命令总览
+
+| 分组 | 命令 |
+| --- | --- |
+| 安装与检查 | `init`、`install`、`doctor`、`verify`、`index` |
+| 读取 | `now`、`context`、`resume`、`search`、`get`、`list`、`tasks` |
+| 写入记忆 | `remember`、`update`、`history`、`supersede`、`forget`、`ask`、`resolve`、`verify-record` |
+| 任务与交接 | `task-start`、`task-update`、`task-claim`、`task-release`、`task-close`、`handoff` |
+| 维护 | `gc`、`export`、`events` |
+
+## 安装与检查
+
+### `init`
+
+```bash
+python memory.py init
+```
+
+为当前项目生成记忆布局、`config.json`、协议/策略文档、根启动器、入口文件，并尝试合并 `.mcp.json` 和 `.claude/settings.local.json` 的本机接线。它还会创建 `.agent-memory/.kit`、`.agent-memory/.kit-install.json`、索引和投影文件。
+
+已存在的自定义文件会保留并列入 `manual`；由上次安装管理且未改动的文件会更新。输出 JSON 包含 `memory_home`、`created`、`skipped_existing`、`manual`、`wiring`、`host_activation`、`next`。生成配置不等于宿主已经加载。
+
+### `install --target PATH`
+
+```bash
+python memory.py install --target /path/to/existing-project
+```
+
+目标目录必须已经存在。如果目标 `.agent-memory/` 非空且没有本工具的 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。
+
+`install` 只复制四个工具白名单文件：`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`，然后执行与 `init` 相同的脚手架。
+
+边界：
+
+- 不覆盖 `records/`、`tasks/`、`config.json`。
+- 已存在的自定义生成文件（入口文件、协议文档、根启动器等）保留，并列入 `manual`；由上次安装管理且未改动的文件会更新。
+- 四个工具文件会被覆盖。
+- `.mcp.json` / `.claude/settings.local.json` 会尝试合并；冲突项列入 `manual`。
+- 输出 JSON，包含 `copied`、`target`、`memory_home`、`created`、`skipped_existing`、`manual`、`wiring`、`host_activation`、`next`。
+
+### `doctor`
+
+```bash
+python .agent-memory/memory.py doctor
+```
+
+报告 Python/SQLite 版本、编码、记录和任务数量、`NOW.md` 字符数、预算、入口文件是否存在/是否被定制，并附带一次 `verify` 结果。它**不会**启动 MCP 客户端、执行钩子或验证宿主接线；这些需要你在宿主里实际测试。
+
+### `verify`
+
+```bash
+python .agent-memory/memory.py verify
+```
+
+检查存储可能“悄悄出错”的情况：
+
+- 索引里有、Markdown 文件缺失；
+- 文件存在、索引里没有；
+- front matter 无法解析；
+- 内容哈希不匹配（文件被 CLI 之外修改）；
+- 活跃记录中已记录哈希的依赖文件缺失/变动；
+- `superseded_by` 指向不存在的记录；
+- 已过期但仍活跃；
+- 带 `verify_cmd` 但太久没复核；
+- 同一作用域下重复的活跃标题（交接和笔记除外）；
+- `in_progress` 任务的租约已过期。
+
+输出 JSON，包含 `ok`、`records`、`tasks`、`problems`。有问题时退出码为 1。**`verify` 只检查一致性，不证明记忆内容为真。**
+
+### `index`
+
+```bash
+python .agent-memory/memory.py index
+```
+
+从 `records/*.md` 重建 SQLite 索引和投影文件。重建时会重新计算内容哈希；这等于“接受当前文件状态”，所以手工改过的文件在 `index` 后不再报哈希不匹配。不要用它掩盖未经确认的修改。
+
+## 读取
+
+### `now`
+
+```bash
+python .agent-memory/memory.py now
+```
+
+每次重新生成并打印 `NOW.md` 热卡片。默认上限 1400 字符，见 `config.json` 的 `now_budget`。内容包括活动任务、约束、待决问题、最近交接、近期决策和需要重新确认的记录。
+
+### `context [query]`
+
+```bash
+python .agent-memory/memory.py context "接手登录重构"
+python .agent-memory/memory.py context --scope backend/auth --budget 4000
+```
+
+生成有硬字符预算的上下文。默认 6000 字符，见 `context_budget`；`--budget` 覆盖本次调用。`--scope` 限定作用域；`--json` 输出 `{"context": "..."}`。
+
+顺序和上限：
+
+- 约束：最多占预算 40%，最多检索 50 条；
+- 置顶：最多 5 条；
+- 进行中的任务：最多 6 条；
+- 待决问题：最多 8 条；
+- 最近一条未结束任务的交接；
+- 相关记忆：有查询词时最多 40 条，无查询词时 12 条；
+- 收尾要求。
+
+超限时通常会写出截断标记；极小剩余预算可能直接省略而不加提示。预算按字符算，不是 token。
+
+### `resume [task-id]`
+
+```bash
+python .agent-memory/memory.py resume
+python .agent-memory/memory.py resume auth-refactor
+```
+
+打印最近一条交接正文。带任务 id 时只看该任务；不带时看全局最新。没有交接时退出码为 1。
+
+### `search [query]`
+
+```bash
+python .agent-memory/memory.py search "token 校验"
+python .agent-memory/memory.py search --kind decision --scope backend --limit 10
+python .agent-memory/memory.py search "登录" --explain
+```
+
+按“相关度 + 重要性 + 近因”排序。`--kind` 可重复；`--limit` 范围 1–500，默认 20；`--include-expired` 包含已过期记录；`--explain` 显示分数拆解；`--json` 输出完整字段和 `_why`。
+
+检索是关键词匹配，不是向量/语义检索。中文短词保留整段，长中文切二元组；没有同义词和词干处理。
+
+### `get <id>`
+
+```bash
+python .agent-memory/memory.py get decision-...
+```
+
+打印一条记录的 Markdown 全文。`--json` 输出字段 JSON。归档到 `archive/` 的记录仍可按 id 取到。
+
+### `list`
+
+```bash
+python .agent-memory/memory.py list --kind constraint
+python .agent-memory/memory.py list --scope backend --limit 50 --json
+```
+
+按类型/作用域列出活跃记录。`--kind` 可重复；`--limit` 默认 100。
+
+### `tasks`
+
+```bash
+python .agent-memory/memory.py tasks
+```
+
+以 JSON 列出所有任务。
+
+## 写入记忆
+
+### `remember`
+
+```bash
+python .agent-memory/memory.py remember \
+  --kind decision \
+  --title "登录校验放到中间件" \
+  --body "理由：路由层会提前解析 body。这是虚构示例。" \
+  --source "src/auth.py:42" \
+  --tag auth --tag middleware \
+  --confidence high \
+  --importance 0.8
+```
+
+必填：`--kind`、`--title`、`--body`。
+
+| 参数 | 说明 |
+| --- | --- |
+| `--kind {fact,decision,constraint,lesson,handoff,question,note}` | 记录类型 |
+| `--title TEXT` | 标题 |
+| `--body TEXT` | 正文；只写结论，不要贴整段对话 |
+| `--scope SCOPE` | 默认 `project`；允许字母、数字、`.`、`_`、`/`、`-`，不允许 `..` |
+| `--tag TAG` | 可重复；会被规范化为 slug |
+| `--source TEXT` | 出处；`constraint` 必填 |
+| `--confidence {high,medium,low}` | 默认 `medium` |
+| `--importance FLOAT` | 建议 0–1；不填按类型默认值（`update` 会夹紧到 0–1） |
+| `--expires-at ISO8601` | 过期时间；过期后不再进入检索 |
+| `--applies-to GLOB` | 可重复；记录匹配文件的哈希，用于过期检测 |
+| `--supersedes ID` | 可重复；旧记录必须存在 |
+| `--task-id ID` | 关联任务 |
+| `--id ID` | 自定义记录 id；必须是安全文件名 |
+| `--verify-cmd CMD` | 一条可重新确认的命令；不会自动执行 |
+| `--pinned` | 置顶；`context` 最多放 5 条 |
+| `--allow-sensitive` | 用户明确同意后，允许写入疑似敏感内容 |
+| `--json` | 输出完整记录 JSON |
+
+类型默认重要性：`constraint` 1.0、`decision` 0.8、`lesson` 0.7、`handoff` 0.7、`question` 0.65、`fact` 0.6、`note` 0.3。
+
+写入闸门：
+
+- 完全相同的标题+正文（忽略空白和标点）在同类型、同作用域下不会重复写入；命令会告诉你已有 id。
+- `constraint` 必须写 `--source`。
+- 敏感信息按 `config.json` 的 `sensitive_policy` 处理：`warn` 照写并提示，`ask` 有终端时询问、无终端返回 3，`off` 不检查。
+
+### `update <id>`
+
+```bash
+python .agent-memory/memory.py update decision-... \
+  --importance 0.9 --tag auth --reason "补充标签"
+python .agent-memory/memory.py update decision-... \
+  --body "新的措辞" --reason "改措辞"
+```
+
+原地修改，保留同一个 id。适合改元数据（标签、作用域、重要性、置信度、置顶、过期时间、复核命令、来源）和改措辞。
+
+- 改 `--title` 或 `--body` 时，旧版本写入 `versions/<id>/`。
+- 只改元数据不产生版本快照，只记审计事件。
+- 已 `superseded` 或 `forgotten` 的记录不能 `update`；写新记录。
+- `--pinned` / `--no-pinned` 切换置顶；`--expires-at ""` 或 `--expires-at null` 清除过期时间。
+- 敏感信息按 `sensitive_policy` 处理；用户明确确认后可加 `--allow-sensitive`。标题/正文改动会先通过检查，再写快照。
+
+### `history <id>`
+
+```bash
+python .agent-memory/memory.py history decision-...
+```
+
+列出 `versions/<id>/` 里的历史版本文件名，最新在前。没有版本时打印“没有历史版本”。**`history` 不是回滚工具**：它只保存标题/正文修改前的快照；元数据修改只记事件里的字段名和原因，不保证恢复每一个旧值。
+
+### `supersede <old-id> <new-id>`
+
+```bash
+python .agent-memory/memory.py supersede decision-old decision-new
+```
+
+把旧记录标记为 `superseded`，并让新记录记住它取代了谁。两条记录都必须存在。结论变化优先用这个，而不是原地改 `update`。
+
+### `forget <id> --reason TEXT`
+
+```bash
+python .agent-memory/memory.py forget fact-... --reason "结论已不成立"
+```
+
+软删除：状态改为 `forgotten`，文件保留。仍可按 id 读取；不再进入检索。没有物理删除命令。
+
+### `ask` 与 `resolve`
+
+```bash
+python .agent-memory/memory.py ask \
+  --title "refresh token 是否要一并迁移？" \
+  --body "这是虚构示例。" --source "handoff"
+
+python .agent-memory/memory.py resolve question-... \
+  --answer "先迁移 access token，refresh token 下一阶段处理。" \
+  --title "分阶段迁移 token"
+```
+
+`ask` 写入 `question`；`resolve` 新建一条 `decision` 并取代问题。问题本身保留为来由。两者都接受 `--allow-sensitive`，仅在用户明确确认后使用。
+
+### `verify-record <id>`
+
+```bash
+python .agent-memory/memory.py verify-record fact-...
+```
+
+刷新 `verified_at`/`verified_by`，并重新记录依赖文件的哈希。**它不会执行 `--verify-cmd`。** 你要自己运行命令、判断结论是否仍成立，再调用它。
+
+## 任务与交接
+
+### `task-start`
+
+```bash
+python .agent-memory/memory.py task-start --id auth-refactor \
+  --title "重构登录校验" --goal "替换旧 token 校验" \
+  --next "先读 src/auth.py"
+```
+
+新建任务并持有默认 60 分钟租约。任务 id 必须是安全文件名。任务字段（id、标题、目标、owner、摘要、下一步、阻塞原因）也使用同一敏感策略，但**没有 `--allow-sensitive` 开关**；`ask` 命中时必须脱敏。
+
+### `task-update <id>`
+
+```bash
+python .agent-memory/memory.py task-update auth-refactor \
+  --summary "中间件方案已定" --next "补测试" --state in_progress
+```
+
+可更新 `--summary`、`--next`、`--state`、`--blocker`。状态可选 `pending`、`active`、`in_progress`、`blocked`、`done`、`cancelled`。
+
+### `task-claim <id>`
+
+```bash
+python .agent-memory/memory.py task-claim auth-refactor --lease-minutes 30
+```
+
+原子领取租约。`--lease-minutes` 范围 1–1440，默认 30。只有“持有未过期租约且 owner 是别人”才会拒绝；仅有 owner 没有租约不阻止接管。租约是协作约定，不是业务锁。
+
+### `task-release <id>`
+
+```bash
+python .agent-memory/memory.py task-release auth-refactor --state pending
+```
+
+只有已有 owner 时，才只允许当前 owner 释放；没有 owner 时任何 agent 都可以释放。清除 owner 和租约；状态可选 `pending`、`active`、`done`、`cancelled`。
+
+### `task-close <id> --outcome TEXT`
+
+```bash
+python .agent-memory/memory.py task-close auth-refactor --outcome "已完成并验证"
+```
+
+把任务状态设为 `done`，并把结果写进 `summary`。
+
+### `handoff`
+
+```bash
+python .agent-memory/memory.py handoff \
+  --task auth-refactor \
+  --to claude \
+  --summary "中间件方案已定，未写测试" \
+  --completed "确定方案" \
+  --tried-failed "在路由层注入失败：body 已被提前解析" \
+  --next "补 tests/test_auth.py 并运行测试" \
+  --blocker "没有阻塞" \
+  --file src/auth.py \
+  --validation "python -m unittest discover -s tests -v" \
+  --open-question "refresh token 是否一起迁移？" \
+  --source "handoff"
+```
+
+必填：`--task`、`--summary`。其余字段可重复。`--tried-failed` 是最有价值的字段；`--open-question` 防止疑问跟着交接一起烂掉。`handoff` 接受 `--allow-sensitive`，仅在用户明确确认后使用。
+
+## 维护
+
+### `gc`
+
+```bash
+python .agent-memory/memory.py gc
+python .agent-memory/memory.py gc --apply --days 90
+```
+
+预览/执行归档。默认只预览，输出 `archivable`；`--apply` 真正移动文件并输出 `archived`。归档对象：被取代、被删除、已过期、以及超过 `--days` 天没动过的 `note`。活跃的 `constraint` 和 `decision` 不会因为年龄被自动归档。
+
+归档后内容仍在 `archive/`，`get <id>` 仍可取，但不再进入检索，也不在 `export` 里。恢复时把文件移回 `records/` 并运行 `index`。
+
+### `export`
+
+```bash
+python .agent-memory/memory.py export --output backup.json
+python .agent-memory/memory.py export
+```
+
+导出索引中的记录和任务为 JSON。**不是全量备份**：不含 `events/`、`versions/`、`archive/`、`config.json` 和投影文件；包含本机绝对路径。完整备份请复制整个 `.agent-memory/`。
+
+### `events`
+
+```bash
+python .agent-memory/memory.py events --limit 40
+python .agent-memory/memory.py events --limit 100 --json
+```
+
+查看审计事件。它读取 SQLite 的 `events` 表；`events/*.jsonl` 是只追加的持久审计文件。删除索引后，`events` 命令不会自动从 JSONL 重建历史；要保留审计，请备份 `events/`。
+
+## 退出码
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 1 | `verify` 发现问题，或 `resume` 没有找到交接 |
+| 2 | 可处理的错误：记录不存在、参数值非法、权限不足、文件已存在、I/O 错误；argparse 用法错误也是 2 |
+| 3 | 检测到疑似敏感内容且未确认：`ask` 策略下无终端/用户拒绝；任务命令没有覆盖开关，命中直接返回 3 |
+
+MCP server 不沿用这些退出码：工具错误会变成 `isError: true` 的结果，进程继续服务。
+
+## 与 MCP 的差距
+
+MCP 暴露 14 个工具，包含记录级 `memory_update`，但没有 `memory_history`，也没有 `gc`、`export`、`events`、`install`。需要这些操作时用 CLI。详见 [MCP.md](MCP.md)。
+
+## 示例声明
+
+本文所有任务、文件名、决策、端口和命令输出均为虚构示例，不是任何真实项目的业务事实。

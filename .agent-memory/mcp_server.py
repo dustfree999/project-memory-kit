@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""把共享记忆暴露成 MCP 工具，走 stdio（一行一个 JSON-RPC 消息）。
+
+支持 MCP 的客户端（Claude Code、Cursor、Cline、Claude Desktop 等）可以直接
+挂上本文件，不必让 agent 去 shell 里调 memory.py。
+
+配置示例（Claude Code 的 .mcp.json / Cursor 的 mcp.json）：
+
+    {
+      "mcpServers": {
+        "project-memory": {
+          "command": "python",
+          "args": ["<项目>/.agent-memory/mcp_server.py"],
+          "env": {"AGENT_NAME": "claude", "PYTHONIOENCODING": "utf-8"}
+        }
+      }
+    }
+
+只用标准库。任何异常都会包成 isError 结果返回，不会让服务进程退出。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import memory  # noqa: E402
+
+SERVER_NAME = "project-memory"
+SERVER_VERSION = "1.0.0"
+PROTOCOL_VERSION = "2024-11-05"
+ACTOR = os.environ.get("AGENT_NAME", "mcp-agent")
+
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "memory_now",
+        "description": "读取 NOW.md（每次开工先看的热卡片，默认 1400 字符）。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "memory_context",
+        "description": "生成有预算上限的上下文：约束 → 任务 → 最近交接 → 相关记忆。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "你接下来要做的事"},
+                "scope": {"type": "string", "description": "限定作用域，如 backend/auth"},
+                "budget": {"type": "integer", "description": "字符预算，默认取 config"},
+            },
+        },
+    },
+    {
+        "name": "memory_search",
+        "description": "按相关度 × 重要性 × 近因检索记忆。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "scope": {"type": "string"},
+                "kind": {"type": "string",
+                         "enum": list(memory.KINDS)},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "memory_get",
+        "description": "按 id 取一条记忆的全文。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_remember",
+        "description": "写入一条长期记忆。只写结论，不要写整段对话。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(memory.KINDS)},
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "scope": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "source": {"type": "string"},
+                "confidence": {"type": "string", "enum": list(memory.CONFIDENCES)},
+                "supersedes": {"type": "array", "items": {"type": "string"}},
+                "allow_sensitive": {"type": "boolean", "description": "仅在用户确认后覆盖 ask 检查"},
+                "applies_to": {"type": "array", "items": {"type": "string"},
+                               "description": "依赖文件的 glob，用于过期检测"},
+            },
+            "required": ["kind", "title", "body"],
+        },
+    },
+    {
+        "name": "memory_update",
+        "description": "修改措辞或元数据；标题/正文留快照，结论改变用 supersedes。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"}, "title": {"type": "string"},
+                "body": {"type": "string"}, "source": {"type": "string"},
+                "scope": {"type": "string"}, "reason": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "importance": {"type": "number"}, "pinned": {"type": "boolean"},
+                "confidence": {"type": "string", "enum": list(memory.CONFIDENCES)},
+                "verify_cmd": {"type": "string"}, "expires_at": {"type": "string"},
+                "allow_sensitive": {"type": "boolean", "description": "仅在用户确认后覆盖 ask 检查"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_forget",
+        "description": "软删除一条记忆（文件保留作为审计证据）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "reason": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_tasks",
+        "description": "列出所有任务及其状态、负责人、下一步。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "memory_task_start",
+        "description": "新建并持有任务。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "goal": {"type": "string"},
+                "next_action": {"type": "string"},
+            },
+            "required": ["id", "title", "goal"],
+        },
+    },
+    {
+        "name": "memory_task_update",
+        "description": "更新任务进展、下一步、状态或阻塞原因。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "summary": {"type": "string"},
+                "next_action": {"type": "string"},
+                "state": {"type": "string",
+                          "enum": ["pending", "active", "in_progress", "blocked", "done", "cancelled"]},
+                "blocked_reason": {"type": "string"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_task_claim",
+        "description": "领取任务租约，避免两个 agent 同时做同一件事。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "lease_minutes": {"type": "integer"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_handoff",
+        "description": "写下交接，让下一个 agent 不用重新摸索。tried_failed 最重要。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "allow_sensitive": {"type": "boolean", "description": "仅在用户确认后覆盖 ask 检查"},
+                "task": {"type": "string"},
+                "to": {"type": "string", "description": "接手的 agent"},
+                "summary": {"type": "string"},
+                "completed": {"type": "array", "items": {"type": "string"}},
+                "next": {"type": "array", "items": {"type": "string"}},
+                "blockers": {"type": "array", "items": {"type": "string"}},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "validation": {"type": "array", "items": {"type": "string"}},
+                "tried_failed": {"type": "array", "items": {"type": "string"}},
+                "open_questions": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["task", "summary"],
+        },
+    },
+    {
+        "name": "memory_resume",
+        "description": "读取某个任务（或全局最近）的交接记录。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task": {"type": "string"}},
+        },
+    },
+    {
+        "name": "memory_verify",
+        "description": "完整性检查：哈希、过期引用、悬空取代、租约。",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+RESOURCES: list[dict[str, Any]] = [
+    {
+        "uri": "memory://now",
+        "name": "现在该做什么",
+        "description": "热卡片：活动任务、必须遵守的约束、最近交接。开工先读这个。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "memory://handoff",
+        "name": "最近交接",
+        "description": "最近一条交接记录全文，含「尝试过但失败」。",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "memory://index",
+        "name": "记忆索引",
+        "description": "所有活跃记忆的一行索引，有行数上限。",
+        "mimeType": "text/markdown",
+    },
+]
+
+
+def _store() -> memory.MemoryStore:
+    return memory.MemoryStore()
+
+
+def read_resource(uri: str) -> str:
+    store = _store()
+    if uri == "memory://now":
+        path = store.home / "NOW.md"
+        if not path.exists():
+            store.refresh_projections()
+        return path.read_text(encoding="utf-8")
+    if uri == "memory://handoff":
+        record = store.latest_handoff()
+        return record.body if record else "还没有任何交接记录。"
+    if uri == "memory://index":
+        path = store.home / "MEMORY.md"
+        if not path.exists():
+            store.refresh_projections()
+        return path.read_text(encoding="utf-8")
+    raise ValueError(f"未知资源：{uri}")
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def call_tool(name: str, arguments: dict[str, Any]) -> str:
+    store = _store()
+    actor = ACTOR
+
+    if name == "memory_now":
+        path = store.home / "NOW.md"
+        if not path.exists():
+            store.refresh_projections()
+        return path.read_text(encoding="utf-8")
+
+    if name == "memory_context":
+        return store.context(
+            arguments.get("query", ""),
+            scope=arguments.get("scope", ""),
+            budget=arguments.get("budget") or None,
+        )
+
+    if name == "memory_search":
+        records = store.search(
+            arguments.get("query", ""),
+            scope=arguments.get("scope", ""),
+            kinds=[arguments["kind"]] if arguments.get("kind") else [],
+            limit=int(arguments.get("limit", 20)),
+        )
+        return _text([record.summary_dict() for record in records])
+
+    if name == "memory_get":
+        record = store.get(arguments["id"])
+        return store.render(record)
+
+    if name == "memory_remember":
+        record = store.remember(
+            kind=arguments["kind"],
+            title=arguments["title"],
+            body=arguments["body"],
+            agent=actor,
+            scope=arguments.get("scope", "project"),
+            tags=arguments.get("tags", []),
+            source=arguments.get("source", ""),
+            confidence=arguments.get("confidence", "medium"),
+            supersedes=arguments.get("supersedes", []),
+            applies_to=arguments.get("applies_to", []),
+            allow_sensitive=bool(arguments.get("allow_sensitive", False)),
+        )
+        return _text(record.summary_dict())
+
+    if name == "memory_update":
+        fields = {key: value for key, value in arguments.items() if key in (
+            "title", "body", "source", "scope", "reason", "tags", "importance",
+            "pinned", "confidence", "verify_cmd", "expires_at", "allow_sensitive",
+        )}
+        return _text(store.update(arguments["id"], agent=actor, **fields).summary_dict())
+
+    if name == "memory_forget":
+        return _text(store.forget(
+            arguments["id"], agent=actor, reason=arguments.get("reason", "")
+        ).summary_dict())
+
+    if name == "memory_tasks":
+        return _text([task.as_dict() for task in store.list_tasks()])
+
+    if name == "memory_task_start":
+        return _text(store.task_start(
+            task_id=arguments["id"], title=arguments["title"],
+            goal=arguments["goal"], agent=actor,
+            next_action=arguments.get("next_action", ""),
+        ).as_dict())
+
+    if name == "memory_task_update":
+        return _text(store.task_update(
+            arguments["id"], agent=actor,
+            summary=arguments.get("summary"),
+            next_action=arguments.get("next_action"),
+            state=arguments.get("state"),
+            blocked_reason=arguments.get("blocked_reason"),
+        ).as_dict())
+
+    if name == "memory_task_claim":
+        return _text(store.task_claim(
+            arguments["id"], agent=actor,
+            lease_minutes=int(arguments.get("lease_minutes", 30)),
+        ).as_dict())
+
+    if name == "memory_handoff":
+        return _text(store.handoff(
+            task_id=arguments["task"], agent=actor,
+            to_agent=arguments.get("to", ""),
+            summary=arguments["summary"],
+            completed=arguments.get("completed", []),
+            next_steps=arguments.get("next", []),
+            blockers=arguments.get("blockers", []),
+            files=arguments.get("files", []),
+            validation=arguments.get("validation", []),
+            tried_failed=arguments.get("tried_failed", []),
+            open_questions=arguments.get("open_questions", []),
+            allow_sensitive=bool(arguments.get("allow_sensitive", False)),
+        ).summary_dict())
+
+    if name == "memory_resume":
+        record = store.latest_handoff(arguments.get("task", ""))
+        if record is None:
+            return "没有找到交接记录。"
+        return record.body
+
+    if name == "memory_verify":
+        return _text(store.verify())
+
+    raise ValueError(f"未知工具：{name}")
+
+
+def handle(request: dict[str, Any]) -> dict[str, Any] | None:
+    method = request.get("method")
+    request_id = request.get("id")
+
+    # 通知没有 id，不需要回复。
+    if request_id is None and method is not None and method.startswith("notifications/"):
+        return None
+
+    try:
+        if method == "initialize":
+            result: Any = {
+                "protocolVersion": PROTOCOL_VERSION,
+                # tools 由模型决定调用；resources 由宿主决定是否加载。
+                # 两条路都开，宿主能自动读的只有 resources。
+                "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            }
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "resources/list":
+            result = {"resources": RESOURCES}
+        elif method == "resources/read":
+            uri = (request.get("params") or {}).get("uri", "")
+            result = {"contents": [{"uri": uri, "mimeType": "text/markdown",
+                                    "text": read_resource(uri)}]}
+        elif method == "tools/call":
+            params = request.get("params") or {}
+            output = call_tool(params.get("name", ""), params.get("arguments") or {})
+            result = {"content": [{"type": "text", "text": output}]}
+        elif method == "ping":
+            result = {}
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32601, "message": f"未实现的方法：{method}"},
+            }
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
+    except Exception as error:  # 任何异常都转成工具错误，不能让进程挂掉
+        traceback.print_exc(file=sys.stderr)
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "content": [{"type": "text", "text": f"{type(error).__name__}: {error}"}],
+                "isError": True,
+            },
+        }
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        response = handle(request)
+        if response is not None:
+            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

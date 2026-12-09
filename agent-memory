@@ -1,0 +1,12 @@
+#!/bin/sh
+# project-memory-kit launcher
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+if command -v python3 >/dev/null 2>&1; then
+    PYTHON=python3
+elif command -v python >/dev/null 2>&1; then
+    PYTHON=python
+else
+    printf '%s\n' 'Python 3.10+ is required' >&2
+    exit 127
+fi
+exec "$PYTHON" "$HERE/memory.py" "$@"
