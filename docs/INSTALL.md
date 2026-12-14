@@ -40,12 +40,15 @@ cd project-memory-kit
 python memory.py install --target /path/to/existing-project --clients claude-code
 ```
 
-`install` 依次检查目标、复制五个工具白名单文件，再执行与 `init` 相同的脚手架：
+`install` 依次检查目标、复制八个工具白名单文件，再执行与 `init` 相同的脚手架：
 
 - `.agent-memory/memory.py`
 - `.agent-memory/clients.py`
 - `.agent-memory/mcp_server.py`
 - `.agent-memory/hook.py`
+- `.agent-memory/dashboard.py`
+- `.agent-memory/dashboard.html`
+- `.agent-memory/dashboard.js`
 - `.agent-memory/tests/test_memory.py`
 
 ### 覆盖边界
@@ -53,8 +56,8 @@ python memory.py install --target /path/to/existing-project --clients claude-cod
 - 目标 `.agent-memory/` 非空且没有本工具 `.kit` 标记时拒绝覆盖，要求先备份并人工迁移。
 - `records/`、`tasks/`、`config.json` 永不覆盖。
 - 自定义生成文件保留并列入 `manual`；上次安装管理且未改动的文件会更新。
-- **五个工具文件会覆盖**，不做三方合并；升级前备份本地定制。
-- 五个工具目标若是多链接普通文件，会先复制到同目录临时文件再替换目标目录项，避免原地截断硬链接所共享的外部文件；不会删除其他硬链接。既有符号链接/目录联接预检保持不变；不承诺抵御并发路径替换（TOCTOU）或提供跨文件事务。
+- **八个工具文件会覆盖**，不做三方合并；升级前备份本地定制。
+- 八个工具目标若是多链接普通文件，会先复制到同目录临时文件再替换目标目录项，避免原地截断硬链接所共享的外部文件；不会删除其他硬链接。既有符号链接/目录联接预检保持不变；不承诺抵御并发路径替换（TOCTOU）或提供跨文件事务。
 - JSON 中其他 server 和键保留；不同的 `project-memory` 条目或未知结构进入 `manual`。
 - 已有 TOML/JSONC 不能安全修改时保留原文件，改为生成 `.agent-memory/integrations/` 下的 manual snippet。
 
@@ -105,7 +108,7 @@ python memory.py context "接下来要做的事"
 ## 升级与回滚
 
 1. 备份整个 `.agent-memory/`，至少包含 `records/`、`tasks/`、`events/`、`versions/`、`archive/`、`config.json`。
-2. 备份五个工具文件、根启动器、入口和接线的本地定制。
+2. 备份八个工具文件、根启动器、入口和接线的本地定制。
 3. 在项目副本试装，检查旧记录可 `get`/`search`，并解释所有 `manual` 项。
 4. 正式安装后运行 `verify`、`doctor` 和项目测试。
 5. 回滚时恢复整个备份及工具/入口/接线，再运行 `index`、`verify`、`doctor`；不要只回滚一个脚本而留下不兼容数据。
@@ -117,7 +120,7 @@ python memory.py context "接下来要做的事"
 ## 常见问题
 
 - **“未标记且非空”**：先备份并人工迁移，不要伪造 `.kit`。
-- **“工具白名单文件缺失”**：用包含五个白名单文件的完整 kit 安装。
+- **“工具白名单文件缺失”**：用包含八个白名单文件的完整 kit 安装。
 - **配置进入 `manual`**：原文件已保留；使用生成的 snippet 人工合并，不要强行覆盖。
 - **MCP/Hook 不生效**：检查宿主版本、实际配置路径、信任/授权和重启；配置文件本身不是验收证据。
 - **真实宿主验收**：按 [CLIENTS.md](CLIENTS.md) 的只读门禁和一次性 A/B 接力提示，在可丢弃项目中检查真实 tool call。

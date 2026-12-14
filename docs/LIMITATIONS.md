@@ -94,10 +94,10 @@ MCP 有 15 个工具，包含 `memory_task_release` 和记录级 `memory_update`
 
 ## 12. 安装有覆盖边界
 
-- `install` 只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
+- `install` 只复制八个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`dashboard.py`、`dashboard.html`、`dashboard.js`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
 - 如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，`install` 会拒绝覆盖，要求人工迁移。
 - `records/`、`tasks/`、`config.json` 保留；已存在的自定义生成文件保留并列入 `manual`；由上次安装管理且未改动的文件会更新。
-- 五个工具文件会被覆盖；不做三方合并，不保留旧工具文件副本。
+- 八个工具文件会被覆盖；不做三方合并，不保留旧工具文件副本。
 - 选中客户端的项目配置会尝试合并；冲突或不能安全保留的 TOML/JSONC 列入 `manual`，原文件保留。
 
 应对：升级前备份定制；在副本上试装；检查 `manual` 清单；装完跑 `verify`/`doctor`/测试。
@@ -143,10 +143,11 @@ MCP 有 15 个工具，包含 `memory_task_release` 和记录级 `memory_update`
 
 应对：把 demo 当功能演示，不当项目文档。
 
-## 18. 没有网站、服务端或新依赖
+## 18. 没有托管服务或新依赖
 
-- 这是一个本地 CLI + stdio MCP + 可选钩子的工具包。
-- 没有 Web UI、托管服务、云同步、账号系统。
+- 这是一个本地 CLI + stdio MCP + 可选钩子 + loopback HTML 控制台的工具包。
+- 没有托管服务、云同步或账号系统。
+- 访问开关覆盖本工具的 CLI、MCP 和 Hook。它不能阻止其他进程读取项目文件、清理宿主已有上下文或关闭宿主自己的记忆功能。
 - 运行时只用 Python 3.10+ 标准库。
 
 应对：需要这些能力时，另建项目；不要为了一个演示引入新依赖。

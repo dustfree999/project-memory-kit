@@ -314,6 +314,99 @@ def _serialise(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def project_path(root: str | Path | None = None) -> Path:
+    return Path(root).resolve() if root is not None else Path(__file__).resolve().parent.parent
+
+
+def agent_key(name: str) -> str:
+    """Match client aliases without changing task owners or audit metadata."""
+    key = name.strip().casefold()
+    aliases = {
+        "claude": "claude-code", "claude code": "claude-code", "claude-ai": "claude-code",
+        "claude-code-cli": "claude-code", "codex-cli": "codex", "codex-mcp-client": "codex",
+        "openai codex": "codex", "codex cli": "codex", "codex_cli_rs": "codex",
+        "gemini": "gemini-cli", "gemini cli": "gemini-cli",
+        "github copilot": "copilot", "github-copilot": "copilot", "copilot-cli": "copilot",
+        "github-copilot-cli": "copilot", "github copilot cli": "copilot",
+        "visual studio code": "copilot", "vscode": "copilot",
+        "kimi code": "kimi-code", "kimi-code-cli": "kimi-code", "kimi-cli": "kimi",
+    }
+    return aliases.get(key, key)
+
+
+def checked_agent(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValueError("Agent 名称须为文本")
+    key = agent_key(name)
+    if not key or len(key) > 80 or not key.isprintable():
+        raise ValueError("Agent 名称须为 1 到 80 个可见字符")
+    return key
+
+
+def read_config(root: str | Path | None = None) -> dict[str, Any]:
+    """Read only config.json, before opening SQLite, projections or records."""
+    path = project_path(root) / MEMORY_DIR_NAME / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        data = {}
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("无法解析 .agent-memory/config.json，请先修复配置") from error
+    if not isinstance(data, dict):
+        raise ValueError("config.json 必须是 JSON 对象")
+    access = data.setdefault("memory_access", {})
+    if not isinstance(access, dict) or not isinstance(access.setdefault("enabled", True), bool):
+        raise ValueError("config.json 中 memory_access.enabled 必须为布尔值")
+    rules = access.get("agents", {})
+    if not isinstance(rules, dict):
+        raise ValueError("config.json 中 memory_access.agents 必须是对象")
+    normalized = {}
+    for name, setting in rules.items():
+        key = checked_agent(name)
+        if key in normalized:
+            raise ValueError(f"config.json 中有重复的 Agent 规则：{key}")
+        if not isinstance(setting, dict):
+            setting = {"enabled": setting}
+        enabled = setting.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("Agent 的 enabled 必须是布尔值或 null")
+        normalized[key] = setting
+    access["agents"] = normalized
+    return data
+
+
+def isolated_session() -> bool:
+    return os.environ.get("PROJECT_MEMORY_MODE", "").strip().casefold() in {
+        "off", "disabled", "isolated", "no-memory", "none",
+    }
+
+
+def memory_client(client: str = "") -> str:
+    """Prefer explicit profile and MCP/Hook host info over inherited shell hints."""
+    explicit = os.environ.get("PROJECT_MEMORY_CLIENT", "").strip() or client.strip()
+    if explicit:
+        return agent_key(explicit)
+    for profile, hints in (
+        ("claude-code", ("CLAUDECODE", "CLAUDE_PROJECT_DIR")),
+        ("cursor", ("CURSOR_AGENT", "CURSOR_TRACE_ID")),
+        ("gemini-cli", ("GEMINI_CLI",)),
+        ("codex", ("CODEX_THREAD_ID", "CODEX_SESSION_ID")),
+    ):
+        if any(os.environ.get(hint) for hint in hints):
+            return profile
+    return ""
+
+
+def agent_memory_enabled(actor: str, root: str | Path | None = None, *, client: str = "") -> bool:
+    if isolated_session():
+        return False
+    access = read_config(root)["memory_access"]
+    keys = {agent_key(actor), agent_key(client), memory_client(client)}
+    return access["enabled"] and all(
+        access["agents"].get(key, {}).get("enabled") is not False for key in keys if key
+    )
+
+
 # ---------------------------------------------------------------------------
 # 记录
 # ---------------------------------------------------------------------------
@@ -425,18 +518,8 @@ class MemoryStore:
     """基于文件、可多 agent 共用的项目记忆。"""
 
     def __init__(self, project_root: str | Path | None = None) -> None:
-        if project_root is None:
-            # 未指定时，以本文件所在位置推断项目根目录。
-            here = Path(__file__).resolve().parent
-            if here.name == MEMORY_DIR_NAME:
-                self.home = here
-                self.root = here.parent
-            else:
-                self.root = here.parent
-                self.home = self.root / MEMORY_DIR_NAME
-        else:
-            self.root = Path(project_root).resolve()
-            self.home = self.root / MEMORY_DIR_NAME
+        self.root = project_path(project_root)
+        self.home = self.root / MEMORY_DIR_NAME
         self.records_dir = self.home / "records"
         self.tasks_dir = self.home / "tasks"
         self.events_dir = self.home / "events"
@@ -477,13 +560,66 @@ class MemoryStore:
             "agents": {},
             "archive_after_days": 90,
         }
-        if self.config_path.exists():
-            try:
-                loaded = json.loads(self.config_path.read_text(encoding="utf-8"))
-                defaults.update(loaded)
-            except (OSError, json.JSONDecodeError):
-                pass
+        defaults.update(read_config(self.root))
         return defaults
+
+    def set_memory_access(self, enabled: bool | None, *, agent: str | None = None,
+                          action: str = "set") -> None:
+        """Serialize read-modify-write with the existing project lock."""
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("enabled 必须为布尔值或 null")
+        with self.locked():
+            config = read_config(self.root)
+            access = config["memory_access"]
+            rules = access["agents"]
+            if agent is None:
+                if action != "set" or enabled is None:
+                    raise ValueError("项目开关需要布尔值")
+                access["enabled"] = enabled
+            else:
+                key = checked_agent(agent)
+                if action == "remove":
+                    rules.pop(key, None)
+                elif action == "add":
+                    if key in rules:
+                        raise ValueError("这个 Agent 已有规则，请直接使用开关调整")
+                    rules[key] = {"enabled": None}
+                elif action == "set":
+                    rules.setdefault(key, {})["enabled"] = enabled
+                else:
+                    raise ValueError("未知的 Agent 操作")
+            atomic_write(self.config_path, _json(config) + "\n")
+
+    def agent_names(self) -> list[str]:
+        """Include installed profiles even before their first write."""
+        names = set(read_config(self.root)["memory_access"]["agents"])
+        clients = _clients()
+        try:
+            manifest = clients.load_manifest(self.root)
+        except ValueError:
+            # A damaged installer inventory must not block access to the controls.
+            manifest = {}
+        profiles = manifest.get("clients", {}).get("profiles")
+        if isinstance(profiles, list):
+            names.update(name for name in profiles if isinstance(name, str)
+                         and name != "generic" and name in clients.PROFILES)
+        else:
+            # Older manifests recorded generated rule paths, not profile names.
+            managed = manifest.get("managed", {})
+            for name, profile in clients.PROFILES.items():
+                if any(path in managed and (self.root / path).is_file()
+                       for path in profile["rule_paths"]):
+                    names.add(name)
+            if ".claude/settings.local.json" in manifest.get("wiring", {}):
+                names.add("claude-code")
+        with self._connect() as connection:
+            for query in (
+                "SELECT DISTINCT agent FROM records WHERE agent != ''",
+                "SELECT DISTINCT actor FROM events WHERE actor != ''",
+                "SELECT DISTINCT owner FROM tasks WHERE owner IS NOT NULL AND owner != ''",
+            ):
+                names.update(agent_key(str(row[0])) for row in connection.execute(query))
+        return sorted(names)
 
     def _stale_days(self) -> float:
         """带 ``verify_cmd`` 的记忆超过多少天没复核就该提醒。"""
@@ -2264,6 +2400,18 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _dashboard():
+    import importlib.util
+
+    name = "_project_memory_dashboard"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("dashboard.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[name] = module
+    return sys.modules[name]
+
+
 def _clients():
     # 根 launcher 通过 runpy 启动，不能依赖 cwd 或 import 搜索路径。
     import importlib.util
@@ -2304,16 +2452,19 @@ PROTOCOL_MD = """# 跨 Agent 项目记忆协议
 但 `events/`、`archive/`、`versions/` 不能仅从 records 恢复，必须分别备份。
 事件库查询在重建后不保证完整，原始 JSONL 是独立审计材料。
 
-## 开工协议（每个 agent 都必须做）
+## 开工协议（记忆访问开启时）
 
-1. 读 `.agent-memory/NOW.md`（默认 1400 字符）。
+用户要求本次无记忆、进程设置 `PROJECT_MEMORY_MODE=off` 或访问暂停时，跳过全部记忆读写、租约和交接。禁止通过管理页、投影或记录文件获取记忆。
+下文命令在子命令前加上当前宿主的 `--client` 参数，例如 `python memory.py --client codex now`。`--actor` 单独标识任务负责人。
+
+1. 运行 `python .agent-memory/memory.py now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
 2. 运行 `python .agent-memory/memory.py context "<你接下来要做的事>"`。
    它会按「约束 → 任务 → 最近交接 → 相关记忆」的顺序，在字符预算内给你上下文。
 3. 如果要多 agent 并行，先 `task-claim <id> --lease-minutes 30` 领租约。
 4. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
    发现记忆过时时，用一条新记录 `supersede` 旧记录，而不是无视它。
 
-## 收工协议
+## 收工协议（记忆访问开启时）
 
 1. 有新结论 → `remember`，别只留在对话里。
 2. 有任务 → `task-update --summary --next`。
@@ -2541,6 +2692,10 @@ README_MD = """# .agent-memory
 
 跨 agent 的项目级共享记忆。仅 Python 3.10+ 标准库，不需要 pip、网络或外部模型。
 
+运行 `python memory.py dashboard`，打开终端显示的本机地址。在「Agent 管理」中可暂停整个项目或某个身份。
+仅本次启动时，可复制隔离命令。`PROJECT_MEMORY_MODE=off` 对收到该环境变量的 CLI、MCP 和 Hook 生效。
+在桌面客户端创建新对话前先暂停对应身份，结束后再恢复。暂停期间跳过记忆读写、租约和交接。
+
 ```bash
 python memory.py init
 python memory.py now
@@ -2583,7 +2738,10 @@ install 只复制工具白名单，不带种子或来源记录。示例在 examp
 """
 
 
-INSTALL_FILES = ("memory.py", "clients.py", "mcp_server.py", "hook.py", "tests/test_memory.py")
+INSTALL_FILES = (
+    "memory.py", "clients.py", "mcp_server.py", "hook.py", "dashboard.py",
+    "dashboard.html", "dashboard.js", "tests/test_memory.py",
+)
 
 
 def install(target: str | Path, actor: str = "installer",
@@ -2848,6 +3006,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="项目根目录（默认取 .agent-memory 的父目录）")
     parser.add_argument("--actor", default=os.environ.get("AGENT_NAME", "unknown-agent"),
                         help="谁在调用；每次写入都会记录在案")
+    parser.add_argument("--client", dest="memory_client", default="",
+                        help="匹配记忆开关的客户端名称，与 --actor 租约身份分开")
     sub = parser.add_subparsers(dest="command", required=True)
 
     init_cmd = sub.add_parser("init", help="生成配置和选定客户端入口文件")
@@ -2855,6 +3015,8 @@ def build_parser() -> argparse.ArgumentParser:
     install_cmd = sub.add_parser("install", help="把这套记忆安装到另一个项目")
     install_cmd.add_argument("--target", required=True, help="目标项目根目录")
     install_cmd.add_argument("--clients", default=None, help="逗号分隔的 profile；缺省 claude-code")
+    dashboard_cmd = sub.add_parser("dashboard", help="启动本机记忆与 Agent 管理页面")
+    dashboard_cmd.add_argument("--port", type=int, default=8765, help="仅绑定 127.0.0.1 的端口")
     clients_cmd = sub.add_parser("clients", help="列出客户端；预览/检查/应用选定项目配置（不验证宿主加载）")
     clients_cmd.add_argument("--client", choices=tuple(_clients().PROFILES), help="仅操作所选 profile 与通用入口")
     client_mode = clients_cmd.add_mutually_exclusive_group()
@@ -3054,6 +3216,8 @@ def _print_records(records: Sequence[MemoryRecord]) -> None:
 
 def run(args: argparse.Namespace) -> int:
     actor = args.actor.strip() or "unknown-agent"
+    if isolated_session():
+        raise PermissionError("本次启动已停用项目记忆，请跳过记忆读写与交接")
     if args.command == "clients":
         if args.client is None:
             if args.apply or args.check:
@@ -3064,6 +3228,16 @@ def run(args: argparse.Namespace) -> int:
             report = configure_clients(root, args.client, apply=args.apply, check=args.check)
         print(_json(report))
         return 0
+    if args.command == "dashboard":
+        if not 1024 <= args.port <= 65535:
+            raise ValueError("dashboard 端口须在 1024 到 65535 之间")
+        _dashboard().serve(project_path(args.project_root), args.port)
+        return 0
+    target = args.target if args.command == "install" else args.project_root
+    if args.command in {"init", "install"}:
+        _preflight_install(target or project_path(), clients=args.clients)
+    if not agent_memory_enabled(actor, target, client=args.memory_client):
+        raise PermissionError("项目记忆已暂停，请跳过记忆读写与交接")
     if args.command == "init":
         default_root = Path(__file__).resolve().parent.parent
         root = Path(args.project_root) if args.project_root else default_root

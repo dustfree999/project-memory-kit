@@ -1,6 +1,6 @@
 # 会话钩子
 
-`hook.py` 的目标是在支持的会话事件中把 `.agent-memory/NOW.md` 注入上下文。它不写记忆记录、不执行 `verify_cmd` 或项目脚本；异常时静默退出 0，避免记忆钩子阻塞会话。
+`hook.py` 的目标是在支持的会话事件中把 `.agent-memory/NOW.md` 注入上下文。它会先检查项目与客户端访问开关，暂停时不打开记忆库并静默跳过。它不写记忆记录、不执行 `verify_cmd` 或项目脚本；异常时静默退出 0，避免记忆钩子阻塞会话。
 
 ## 自动接线范围
 
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "<absolute-python> -I -B -X utf8 <absolute-project>/.agent-memory/hook.py",
+            "command": "<absolute-python> -I -B -X utf8 <absolute-project>/.agent-memory/hook.py --client claude-code",
             "timeout": 20
           }
         ]
@@ -79,7 +79,7 @@
 - 注入内容会进入模型上下文，可能发送给模型提供商。
 - `NOW.md` 可能含敏感信息；写入扫描不是加密或访问控制。
 - hook 以当前用户权限读取项目文件，只在信任的项目中启用。
-- 升级会覆盖五个工具白名单文件，包括 `hook.py` 和新加入的 `clients.py`；先备份定制。
+- 升级会覆盖八个工具白名单文件，包括 `hook.py`、`clients.py` 和 dashboard 文件；先备份定制。
 
 ## 示例声明
 

@@ -60,7 +60,7 @@ python memory.py doctor
 python memory.py now
 ```
 
-`install` 只复制五个工具白名单文件（`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`），然后调用与 `init` 相同的脚手架。它保留目标项目已有的 `records/`、`tasks/` 和 `config.json`；已存在的自定义生成文件会保留并列入 `manual`；五个工具文件会被覆盖。升级旧项目之前，先备份对这些文件的定制。
+`install` 只复制八个工具白名单文件（`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`dashboard.py`、`dashboard.html`、`dashboard.js`、`tests/test_memory.py`），然后调用与 `init` 相同的脚手架。它保留目标项目已有的 `records/`、`tasks/` 和 `config.json`；已存在的自定义生成文件会保留并列入 `manual`；八个工具文件会被覆盖。升级旧项目之前，先备份对这些文件的定制。
 
 如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。先备份，再决定迁移方式。
 
@@ -153,7 +153,7 @@ CLI 不需要额外配置。要让 agent 自动使用记忆，按宿主能力选
 
 **`install` 报“未标记且非空”？** 目标 `.agent-memory/` 已有文件但没有本工具的 `.kit` 标记。先备份，再人工迁移；不要伪造标记。
 
-**`install` 报“工具白名单文件缺失”？** 运行 `install` 的 `.agent-memory/` 必须包含五个白名单文件；用完整的 kit 运行。
+**`install` 报“工具白名单文件缺失”？** 运行 `install` 的 `.agent-memory/` 必须包含八个白名单文件；用完整的 kit 运行。
 
 **`context` 被截断？** 这是设计行为。调大 `config.json` 的 `context_budget`，或缩小查询范围；不要把预算当成 token 精确值。
 

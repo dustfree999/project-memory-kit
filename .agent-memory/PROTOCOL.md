@@ -15,16 +15,19 @@
 但 `events/`、`archive/`、`versions/` 不能仅从 records 恢复，必须分别备份。
 事件库查询在重建后不保证完整，原始 JSONL 是独立审计材料。
 
-## 开工协议（每个 agent 都必须做）
+## 开工协议（记忆访问开启时）
 
-1. 读 `.agent-memory/NOW.md`（默认 1400 字符）。
+用户要求本次无记忆、进程设置 `PROJECT_MEMORY_MODE=off` 或访问暂停时，跳过全部记忆读写、租约和交接。禁止通过管理页、投影或记录文件获取记忆。
+下文命令在子命令前加上当前宿主的 `--client` 参数，例如 `python memory.py --client codex now`。`--actor` 单独标识任务负责人。
+
+1. 运行 `python .agent-memory/memory.py now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
 2. 运行 `python .agent-memory/memory.py context "<你接下来要做的事>"`。
    它会按「约束 → 任务 → 最近交接 → 相关记忆」的顺序，在字符预算内给你上下文。
 3. 如果要多 agent 并行，先 `task-claim <id> --lease-minutes 30` 领租约。
 4. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
    发现记忆过时时，用一条新记录 `supersede` 旧记录，而不是无视它。
 
-## 收工协议
+## 收工协议（记忆访问开启时）
 
 1. 有新结论 → `remember`，别只留在对话里。
 2. 有任务 → `task-update --summary --next`。

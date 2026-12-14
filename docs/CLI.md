@@ -35,6 +35,31 @@ POSIX 下还有 `./agent-memory`，Windows 下还有 `agent-memory.cmd`，它们
 | --- | --- | --- |
 | `--project-root PATH` | 从脚本位置推断 | 指定项目根目录 |
 | `--actor NAME` | 环境变量 `AGENT_NAME`，否则 `unknown-agent` | 写入时记录是谁调用的 |
+| `--client NAME` | 自动识别或空 | 匹配记忆访问规则的客户端身份，与任务租约 actor 分开 |
+
+### `dashboard`
+
+```bash
+python memory.py dashboard
+```
+
+启动本机项目记忆控制台，浏览记忆记录、活动任务和最近写入事件，并管理项目总开关及每个 Agent 的访问规则。服务只监听 `127.0.0.1`，每次启动生成独立令牌。直接双击 `dashboard.html` 只会显示启动提示，须通过该命令加载数据及访问控制。
+
+访问开关同样可用于新启动的单个进程：
+
+```powershell
+$oldMemoryMode = [Environment]::GetEnvironmentVariable("PROJECT_MEMORY_MODE", "Process")
+$env:PROJECT_MEMORY_MODE = "off"
+try { codex } finally { $env:PROJECT_MEMORY_MODE = $oldMemoryMode }
+```
+
+macOS/Linux 可运行 `PROJECT_MEMORY_MODE=off codex`。单次开关作用于收到该环境变量的进程，包含它启动的记忆服务。Codex 的新配置通过 `env_vars = ["PROJECT_MEMORY_MODE"]` 传递该变量。控制台也需要从正常终端启动。
+
+在复用后台进程的桌面应用中，新建对话前先在「Agent 管理」暂停该身份，结束对话后再恢复。暂停期间，该身份的所有窗口都暂停后续记忆读写。项目总开关关闭时，控制台仍可查看记录和恢复访问。已注入的内容、宿主自带记忆和直接文件访问由客户端管理。
+
+自定义身份可使用 `python memory.py --client research-agent now` 或设置 `PROJECT_MEMORY_CLIENT=research-agent`。名称须与管理页中的规则匹配。看不到宿主身份时，可在新建对话前关闭项目总开关。
+
+CLI 会在打开记忆库前检查项目开关。MCP 暂停时会隐藏 tools/resources，并拒绝缓存工具列表后的直接请求。Hook 会在读取热卡片前检查开关。`--client` 负责匹配管理规则，`--actor` 继续标识任务租约和记录写入者。
 
 示例：
 
@@ -47,7 +72,7 @@ python .agent-memory/memory.py --actor claude remember \
 
 | 分组 | 命令 |
 | --- | --- |
-| 安装与检查 | `init`、`install`、`clients`、`doctor`、`verify`、`index` |
+| 安装与检查 | `init`、`install`、`clients`、`dashboard`、`doctor`、`verify`、`index` |
 | 读取 | `now`、`context`、`resume`、`search`、`get`、`list`、`tasks` |
 | 写入记忆 | `remember`、`update`、`history`、`supersede`、`forget`、`ask`、`resolve`、`verify-record` |
 | 任务与交接 | `task-start`、`task-update`、`task-claim`、`task-release`、`task-close`、`handoff` |
@@ -75,13 +100,13 @@ python memory.py install --target /path/to/existing-project
 
 目标目录必须已经存在。如果目标 `.agent-memory/` 非空且没有本工具的 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。
 
-`install --clients CSV` 的默认值和选择规则与 `init` 相同。它只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`，然后执行与 `init` 相同的脚手架。
+`install --clients CSV` 的默认值和选择规则与 `init` 相同。它只复制八个工具白名单文件，然后执行与 `init` 相同的脚手架。
 
 边界：
 
 - 不覆盖 `records/`、`tasks/`、`config.json`。
 - 已存在的自定义生成文件（入口文件、协议文档、根启动器等）保留，并列入 `manual`；由上次安装管理且未改动的文件会更新。
-- 五个工具文件会被覆盖。
+- 八个工具文件会被覆盖。
 - 选中客户端的项目配置会尝试合并；冲突或不能安全修改的 TOML/JSONC 列入 `manual`，原文件保留。
 - 输出 JSON，包含 `copied`、`target`、`memory_home`、`created`、`skipped_existing`、`manual`、`wiring`、`host_activation`、`next`。
 

@@ -18,7 +18,15 @@
 - `lesson`：踩坑后的可复用经验
 - `handoff`：任务断点，含“尝试过但失败”的路径
 
-它刻意保持小：一个小型 Python CLI、一个 MCP server、一个可选的会话钩子；没有服务端、没有 API key、没有第三方运行时依赖。
+它刻意保持小：一个 Python CLI、一个 MCP server、一个可选的会话钩子，以及一个仅供本机访问的 HTML 控制台；没有托管服务、API key 或第三方运行时依赖。
+
+运行 `python memory.py dashboard` 可查看项目记忆、任务和写入事件，并管理项目总开关与单个 Agent 的记忆权限。控制台只监听 `127.0.0.1`，每次启动生成独立随机令牌。
+
+在桌面客户端新建对话前，先在「Agent 管理」暂停对应身份，对话结束后再恢复。期间该身份的所有窗口都会暂停后续记忆读写。命令行启动独立窗口时，可复制「仅这次启动不带记忆」生成的命令。`PROJECT_MEMORY_MODE=off` 对收到该环境变量的 CLI、MCP 和项目 Hook 生效。已注入的内容、宿主自带记忆和直接文件访问由客户端管理。
+
+```bash
+python memory.py dashboard
+```
 
 ## 5 分钟快速开始
 
@@ -105,11 +113,11 @@ python memory.py now
 
 安装边界：
 
-- `install` 只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
+- `install` 只复制八个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`dashboard.py`、`dashboard.html`、`dashboard.js`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
 - 如果目标 `.agent-memory/` 非空且没有本工具的 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。先备份，再决定迁移方式。
 - `records/`、`tasks/`、`config.json` 永远不会被覆盖；已有记忆会保留。
 - 已存在的自定义生成文件（入口文件、协议文档、根启动器等）会保留，并列入输出的 `manual`；由上次安装管理且未改动的文件会更新。
-- **五个工具文件会被覆盖**；升级旧项目前，先备份对这些文件的定制。
+- **八个工具文件会被覆盖**；升级旧项目前，先备份对这些文件的定制。
 - 选中客户端的项目配置会尝试合并；已有不同服务/钩子或不能安全保留的 TOML/JSONC 会列入 `manual`，不会静默覆盖。
 - 安装不会迁移或合并配置，也不会替你判断旧记忆是否仍然成立。装完先跑 `verify` 和 `doctor`。
 
@@ -185,7 +193,7 @@ python memory.py now
 | MCP 不是 CLI 的全集 | 15 个工具，包含 `memory_task_release`、`memory_update`，但没有 `memory_history`，也没有 `gc`/`export`/`events`/`install`。 |
 | 宿主适配只到配置层 | 官方格式和文件生成不证明宿主发现、加载或模型调用；manual profile 还需 GUI/原配置合并。 |
 | 归档会搬文件 | `gc --apply` 后内容还在，但文件从 `records/` 移到 `archive/`，不再参与检索。 |
-| 安装有覆盖边界 | 五个工具文件会覆盖；自定义生成文件保留并列入 `manual`；未标记的非空 `.agent-memory` 会被拒绝。 |
+| 安装有覆盖边界 | 八个工具文件会覆盖；自定义生成文件保留并列入 `manual`；未标记的非空 `.agent-memory` 会被拒绝。 |
 | demo 是虚构的 | 不要把 demo 里的决策、任务、端口当成真实业务事实。 |
 
 完整清单见 [docs/LIMITATIONS.md](docs/LIMITATIONS.md)。

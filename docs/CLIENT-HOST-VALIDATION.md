@@ -19,6 +19,12 @@
 
 Codex app-server 的 `--strict-config --print-startup-config` 也已在隔离 HOME 运行，退出码 0，输出可解析 JSON。该命令本身不足以证明项目服务已连接，不能替代上表中的发现检查。
 
+## 单次隔离验证
+
+2026-12-14（UTC）使用 Codex CLI 0.177.3，在临时项目中通过 `install --clients codex` 生成 MCP 配置，将这份 TOML 载入独立的测试配置目录。分别启动两个 `app-server --strict-config` 进程，调用 `initialize` 和 `mcpServerStatus/list`。两次服务都已初始化。普通启动列出 15 个工具和 3 个资源，设置 `PROJECT_MEMORY_MODE=off` 后启动列出 0 个工具和 0 个资源。
+
+本次验证覆盖新进程的 MCP 发现。桌面客户端复用后台进程时，以后台进程收到的环境变量为准。Claude Code 与 Copilot 的独立暂停通过 `clientInfo.name` 的模拟握手验证。
+
 ## 本机其他客户端的情况
 
 - Kimi Code：`kimi --version` 实际返回 0.43.1，帮助页对应当前 `kimi-code`；不包含旧 `kimi-cli` 的 `--mcp-config-file` 参数。因此当前版与旧版必须用不同 profile。本轮未开启 Kimi 模型会话，未验证其实际发现、连接和模型调用。

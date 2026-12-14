@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="dashboard-token" content="__PROJECT_MEMORY_TOKEN__" />
+    <title>项目记忆控制台</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #203439;
+        --soft: #52686d;
+        --muted: #607579;
+        --line: #d8e1e1;
+        --surface: #f2f6f5;
+        --paper: #fff;
+        --wash: #e7f0ee;
+        --teal: #176c68;
+        --deep: #183d3d;
+        --light: #d9efeb;
+        --gold: #9d7430;
+        --coral: #b7584b;
+        --mono: "IBM Plex Mono", "Cascadia Code", Consolas, monospace;
+        --sans: "Instrument Sans", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--surface);
+        font-family: var(--sans);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #398b83;
+        outline-offset: 2px;
+      }
+      .shell {
+        min-height: 100vh;
+      }
+      #startup {
+        max-width: 660px;
+        margin: 8vh auto;
+        padding: clamp(18px, 4vw, 36px);
+        line-height: 1.7;
+        border: 1px solid var(--line);
+        background: var(--paper);
+        border-radius: 10px;
+      }
+      #startup code, #startup-error, .flow-node, .record-row, .record-detail,
+      .task-card, .project-control, .event, .toast {
+        overflow-wrap: anywhere;
+        min-width: 0;
+      }
+      #startup a { color: var(--teal); }
+      #startup-error { color: var(--coral); }
+      #startup code { display: block; color: white; background: var(--deep); padding: 12px; border-radius: 6px; }
+      button:disabled, .switch input:disabled + .switch-track { cursor: default; opacity: .55; }
+      .switch, .refresh-button { flex-shrink: 0; }
+      .topbar {
+        min-height: 64px;
+        padding: 14px clamp(18px, 4vw, 58px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 230px;
+      }
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+        position: relative;
+        flex: none;
+      }
+      .brand-mark:before,
+      .brand-mark:after,
+      .brand-mark i {
+        content: "";
+        position: absolute;
+        border: 2px solid var(--teal);
+        border-radius: 50%;
+      }
+      .brand-mark:before {
+        width: 11px;
+        height: 11px;
+        left: 1px;
+        top: 10px;
+      }
+      .brand-mark:after {
+        width: 11px;
+        height: 11px;
+        right: 1px;
+        top: 2px;
+      }
+      .brand-mark i {
+        width: 11px;
+        height: 11px;
+        right: 1px;
+        bottom: 2px;
+      }
+      .brand-mark b,
+      .brand-mark em {
+        position: absolute;
+        height: 2px;
+        width: 17px;
+        background: #8eaaa6;
+        left: 11px;
+        top: 11px;
+        transform: rotate(-27deg);
+      }
+      .brand-mark em {
+        top: 22px;
+        transform: rotate(27deg);
+      }
+      .brand-title {
+        font-size: 15px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .brand-subtitle {
+        display: block;
+        color: var(--muted);
+        font: 10px var(--mono);
+        margin-top: 3px;
+      }
+      .project-path {
+        margin-left: auto;
+        margin-right: 20px;
+        max-width: min(42vw, 560px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--soft);
+        font: 11px var(--mono);
+      }
+      .server-state {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--soft);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .server-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--teal);
+      }
+      .server-dot.off {
+        background: var(--gold);
+      }
+      main {
+        width: min(1440px, 100%);
+        margin: auto;
+        padding: 24px clamp(18px, 4vw, 58px) 48px;
+      }
+      .intro {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 10px;
+      }
+      h1 {
+        font-size: clamp(26px, 3vw, 34px);
+        letter-spacing: -0.045em;
+        line-height: 1.12;
+        margin: 0;
+        font-weight: 600;
+      }
+      .intro p {
+        margin: 10px 0 0;
+        color: var(--soft);
+        font-size: 14px;
+        line-height: 1.65;
+        max-width: 700px;
+      }
+      .refresh-button,
+      .quiet-button {
+        border: 1px solid var(--line);
+        background: var(--paper);
+        border-radius: 5px;
+        padding: 9px 13px;
+        font-size: 12px;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+      .refresh-button:hover,
+      .quiet-button:hover {
+        border-color: #91aaa7;
+        background: #f8fbfa;
+      }
+      .tabs {
+        display: flex;
+        gap: 21px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 22px;
+      }
+      .tab {
+        position: relative;
+        border: 0;
+        background: transparent;
+        padding: 12px 2px;
+        color: var(--muted);
+        font-size: 15px;
+        cursor: pointer;
+      }
+      .tab[aria-selected="true"] {
+        color: var(--teal);
+        font-weight: 650;
+      }
+      .tab[aria-selected="true"]:after {
+        content: "";
+        height: 2px;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        background: var(--teal);
+      }
+      .panel[hidden] {
+        display: none;
+      }
+      .flow-panel {
+        background: var(--deep);
+        border-radius: 10px;
+        color: #edf6f3;
+        padding: 19px 22px 22px;
+      }
+      .section-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+      }
+      .section-head h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .section-head p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .flow-panel .section-head p {
+        color: #abc1be;
+      }
+      .flow {
+        display: grid;
+        grid-template-columns: 1fr 40px 1.25fr 40px 1fr 40px 1.25fr;
+        align-items: center;
+        margin-top: 16px;
+      }
+      .flow-node {
+        min-height: 104px;
+        padding: 15px 16px;
+        border: 1px solid #49706d;
+        border-radius: 7px;
+        background: #204a49;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 11px;
+      }
+      .flow-node[data-state="off"] {
+        border-color: #806b44;
+        background: #403f35;
+        color: #eee6d6;
+      }
+      .node-caption {
+        color: #a9c5c0;
+        font-size: 12px;
+      }
+      .flow-node[data-state="off"] .node-caption {
+        color: #dccb9f;
+      }
+      .node-main {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .node-detail {
+        color: #c0d4d0;
+        font: 12px var(--sans);
+      }
+      .flow-node[data-state="off"] .node-detail {
+        color: #dfd3b7;
+      }
+      .node-select {
+        width: 100%;
+        color: #f1f7f4;
+        border: 0;
+        border-bottom: 1px solid #69908b;
+        background: transparent;
+        padding: 4px 22px 4px 0;
+        font-size: 14px;
+      }
+      .node-select option {
+        color: var(--ink);
+      }
+      .connector {
+        height: 1px;
+        background: #71918c;
+        position: relative;
+      }
+      .connector:after {
+        content: "";
+        position: absolute;
+        right: 0;
+        top: -4px;
+        width: 7px;
+        height: 7px;
+        border-top: 1px solid #a7c4bd;
+        border-right: 1px solid #a7c4bd;
+        transform: rotate(45deg);
+      }
+      .connector.closed {
+        background: repeating-linear-gradient(90deg, #937c4f 0 4px, transparent 4px 8px);
+      }
+      .connector.closed:after {
+        border-color: #d9c591;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1px;
+        margin: 17px 0 28px;
+        background: var(--line);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        overflow: hidden;
+      }
+      .stat {
+        background: var(--paper);
+        padding: 15px 17px;
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+      .stat strong {
+        font-size: 24px;
+        letter-spacing: -0.04em;
+        font-weight: 550;
+        color: var(--teal);
+      }
+      .stat span {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .explorer-head {
+        margin-bottom: 11px;
+      }
+      .explorer {
+        display: grid;
+        grid-template-columns: minmax(260px, 0.85fr) minmax(360px, 1.45fr);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+        overflow: hidden;
+        min-height: 350px;
+      }
+      .record-column {
+        border-right: 1px solid var(--line);
+        min-width: 0;
+      }
+      .search-row {
+        display: flex;
+        gap: 7px;
+        padding: 11px;
+        border-bottom: 1px solid var(--line);
+      }
+      .search-row input,
+      .search-row select,
+      .agent-form input,
+      .command-form select,
+      .command-form input {
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 8px 9px;
+        color: var(--ink);
+        background: #fbfdfc;
+        font-size: 14px;
+      }
+      .search-row input {
+        flex: 1;
+      }
+      .search-row select {
+        max-width: 112px;
+      }
+      .record-list {
+        max-height: 430px;
+        overflow: auto;
+      }
+      .record-row {
+        width: 100%;
+        display: block;
+        text-align: left;
+        border: 0;
+        border-bottom: 1px solid #e8eeee;
+        background: var(--paper);
+        padding: 13px 14px;
+        cursor: pointer;
+      }
+      .record-row:hover {
+        background: #f5f9f8;
+      }
+      .record-row[aria-current="true"] {
+        background: #e8f2f0;
+        box-shadow: inset 3px 0 var(--teal);
+      }
+      .record-meta {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--muted);
+        font: 12px var(--sans);
+        margin-bottom: 7px;
+      }
+      .kind-mark {
+        color: var(--teal);
+        font-weight: 650;
+      }
+      .record-row-title {
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.45;
+        display: block;
+      }
+      .record-snippet {
+        color: var(--soft);
+        font-size: 13px;
+        line-height: 1.5;
+        margin-top: 5px;
+        display: block;
+      }
+      .record-detail {
+        padding: 21px 23px;
+        min-width: 0;
+        max-height: 490px;
+        overflow-y: auto;
+      }
+      .detail-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px;
+        font: 10px var(--mono);
+        color: var(--muted);
+      }
+      .tag {
+        padding: 3px 7px;
+        border-radius: 3px;
+        color: #35625d;
+        background: var(--light);
+        font: 12px var(--sans);
+      }
+      .detail-title {
+        font-size: 20px;
+        line-height: 1.35;
+        letter-spacing: -0.025em;
+        margin: 13px 0 12px;
+        font-weight: 600;
+      }
+      .detail-body {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        color: #40585c;
+        line-height: 1.75;
+        font-size: 15px;
+      }
+      .detail-source {
+        color: var(--muted);
+        font: 12px/1.65 var(--sans);
+        border-top: 1px solid var(--line);
+        margin-top: 20px;
+        padding-top: 12px;
+        overflow-wrap: anywhere;
+      }
+      .empty {
+        padding: 28px 16px;
+        color: var(--muted);
+        text-align: center;
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      .task-section {
+        margin-top: 27px;
+      }
+      .task-list {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 10px;
+      }
+      .task-card {
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--paper);
+      }
+      .task-card strong {
+        display: block;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .task-card small {
+        margin-left: 10px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .task-card p {
+        margin: 9px 0 0;
+        color: var(--soft);
+        font-size: 13px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+      .task-state {
+        display: inline-flex;
+        margin-top: 8px;
+        padding: 3px 6px;
+        border-radius: 3px;
+        background: var(--wash);
+        color: var(--teal);
+        font-size: 10px;
+      }
+      .task-state-blocked {
+        background: #f5e9e5;
+        color: var(--coral);
+      }
+      .task-state-pending {
+        background: #f3eee2;
+        color: var(--gold);
+      }
+      .event-section {
+        margin-top: 30px;
+      }
+      .event-list {
+        margin-top: 10px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1px;
+        background: var(--line);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .event {
+        display: grid;
+        grid-template-columns: 105px 115px 1fr;
+        gap: 10px;
+        padding: 11px 13px;
+        background: var(--paper);
+        align-items: baseline;
+        font-size: 11px;
+      }
+      .event time,
+      .event-agent {
+        font: 10px var(--mono);
+        color: var(--muted);
+      }
+      .event-action {
+        color: var(--soft);
+      }
+      .task-list .empty, .event-list .empty, .task-card:only-child {
+        grid-column: 1 / -1;
+        background: var(--paper);
+      }
+      .manage-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) minmax(290px, 0.8fr);
+        gap: 18px;
+        align-items: start;
+      }
+      .manage-section {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+        margin-bottom: 16px;
+      }
+      .manage-section-head {
+        padding: 17px 19px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      .manage-section-head h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 620;
+      }
+      .manage-section-head p {
+        margin: 6px 0 0;
+        color: var(--soft);
+        line-height: 1.55;
+        font-size: 14px;
+      }
+      .project-control {
+        padding: 18px 19px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+      }
+      .project-control strong {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .project-control small {
+        display: block;
+        margin-top: 5px;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .project-control .tag {
+        flex: none;
+        white-space: nowrap;
+      }
+      .switch {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .switch input {
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+      }
+      .switch-track {
+        width: 37px;
+        height: 21px;
+        border-radius: 20px;
+        background: #b8c4c4;
+        position: relative;
+        transition: background 0.15s;
+        flex: none;
+      }
+      .switch-track:after {
+        content: "";
+        position: absolute;
+        width: 15px;
+        height: 15px;
+        top: 3px;
+        left: 3px;
+        border-radius: 50%;
+        background: white;
+        transition: transform 0.15s;
+        box-shadow: 0 1px 3px #183d3d35;
+      }
+      .switch input:checked + .switch-track {
+        background: var(--teal);
+      }
+      .switch input:checked + .switch-track:after {
+        transform: translateX(16px);
+      }
+      .switch input:focus-visible + .switch-track {
+        outline: 3px solid #398b83;
+        outline-offset: 2px;
+      }
+      .switch-text {
+        min-width: 41px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .agent-form {
+        display: flex;
+        gap: 8px;
+        padding: 13px 17px;
+        border-bottom: 1px solid var(--line);
+      }
+      .agent-form input {
+        flex: 1;
+      }
+      .primary-button {
+        border: 0;
+        border-radius: 4px;
+        color: white;
+        background: var(--teal);
+        padding: 8px 12px;
+        font-size: 13px;
+        flex: none;
+        cursor: pointer;
+      }
+      .primary-button:hover {
+        background: var(--deep);
+      }
+      .agent-list {
+        padding: 4px 17px;
+      }
+      .agent-row {
+        display: grid;
+        grid-template-columns: minmax(120px, 1fr) 90px auto auto;
+        gap: 12px;
+        align-items: center;
+        padding: 13px 1px;
+        border-bottom: 1px solid #e8eeee;
+      }
+      .agent-row:last-child {
+        border-bottom: 0;
+      }
+      .agent-name {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        gap: 9px;
+      }
+      .agent-icon {
+        width: 25px;
+        height: 25px;
+        border: 1px solid #c7dad6;
+        border-radius: 5px;
+        display: grid;
+        place-items: center;
+        color: var(--teal);
+        background: #eef5f3;
+        font: 10px var(--mono);
+        flex: none;
+      }
+      .agent-name span:last-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 14px;
+      }
+      .agent-mode {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .agent-mode.off {
+        color: var(--coral);
+      }
+      .agent-control {
+        justify-self: end;
+      }
+      .remove-agent {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        padding: 4px;
+        cursor: pointer;
+      }
+      .remove-agent:hover {
+        color: var(--coral);
+      }
+      .isolation-body {
+        padding: 17px 18px 19px;
+      }
+      .isolation-body p {
+        color: var(--soft);
+        font-size: 14px;
+        line-height: 1.65;
+        margin: 0 0 14px;
+      }
+      .command-form {
+        display: flex;
+        gap: 7px;
+        margin-bottom: 10px;
+      }
+      .command-form input {
+        flex: 1;
+      }
+      .command-code {
+        display: block;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-radius: 5px;
+        background: #203b3d;
+        color: #e0eeeb;
+        padding: 12px;
+        min-height: 60px;
+        font: 12px/1.65 var(--mono);
+      }
+      .isolation-hint {
+        color: var(--gold) !important;
+        margin-top: 11px !important;
+      }
+      .toast {
+        position: fixed;
+        max-width: calc(100vw - 44px);
+        right: 22px;
+        bottom: 20px;
+        z-index: 5;
+        background: #163f3d;
+        color: #f3fbf8;
+        padding: 11px 15px;
+        border-radius: 5px;
+        font-size: 12px;
+        box-shadow: 0 8px 26px #163f3d24;
+      }
+      .toast[hidden] {
+        display: none;
+      }
+      @media (max-width: 1000px) {
+        .flow {
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        .connector {
+          display: none;
+        }
+        .flow-node {
+          min-height: 94px;
+        }
+        .explorer {
+          grid-template-columns: minmax(240px, 0.9fr) minmax(280px, 1.1fr);
+        }
+        .manage-layout {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 650px) {
+        .topbar {
+          padding: 12px 16px;
+          min-height: 66px;
+        }
+        .brand {
+          min-width: auto;
+        }
+        .project-path {
+          display: none;
+        }
+        main {
+          padding: 25px 15px 42px;
+        }
+        .intro {
+          align-items: start;
+        }
+        .intro .refresh-button {
+          font-size: 0;
+          padding: 9px;
+        }
+        .intro .refresh-button:after {
+          content: "刷新";
+          font-size: 11px;
+        }
+        .flow-panel {
+          padding: 18px 14px;
+        }
+        .flow {
+          grid-template-columns: 1fr 1fr;
+        }
+        .flow-node {
+          padding: 12px 10px;
+        }
+        .node-main {
+          font-size: 12px;
+        }
+        .stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .stat {
+          padding: 12px;
+        }
+        .explorer {
+          display: flex;
+          flex-direction: column;
+        }
+        .record-column {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        .record-list {
+          max-height: 240px;
+        }
+        .record-detail {
+          min-height: 230px;
+          padding: 18px;
+        }
+        .task-list {
+          grid-template-columns: 1fr;
+        }
+        .event-list {
+          grid-template-columns: 1fr;
+        }
+        .event {
+          grid-template-columns: 85px 95px 1fr;
+          gap: 7px;
+          padding: 10px;
+        }
+        .agent-row {
+          grid-template-columns: minmax(0, 1fr) 54px auto auto;
+          gap: 5px;
+        }
+        .agent-list { padding: 4px 10px; }
+        .agent-name span:last-child { white-space: normal; overflow-wrap: anywhere; }
+        .agent-icon { display: none; }
+        .section-head h2 { flex: none; }
+        .intro { gap: 10px; }
+        .command-form { flex-wrap: wrap; }
+        .event { grid-template-columns: 76px minmax(0, .75fr) minmax(0, 1fr); }
+        .agent-control .switch-text {
+          display: none;
+        }
+        .section-head p {
+          text-align: right;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *:before,
+        *:after {
+          scroll-behavior: auto !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><b></b><em></em><i></i></span
+          ><span class="brand-title"
+            >项目记忆<span class="brand-subtitle">AGENT MEMORY CONSOLE</span></span
+          >
+        </div>
+        <div class="project-path" id="project-path">读取项目目录…</div>
+        <div class="server-state">
+          <i class="server-dot" id="server-dot"></i><span id="server-label">正在连接</span>
+        </div>
+      </header>
+      <main>
+        <section id="startup" hidden>
+          <h2>启动项目记忆控制台</h2>
+          <p id="startup-error" role="alert"></p>
+          <p>在项目根目录打开终端，运行以下命令并保持终端开启。</p>
+          <code>python .agent-memory/memory.py dashboard</code>
+          <p>打开终端显示的地址，默认是 <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a>。确认页面顶部的项目目录后再调整权限。</p>
+          <button class="refresh-button" type="button" id="reconnect">重新连接</button>
+        </section>
+        <div id="workspace" hidden>
+        <div class="intro">
+          <div>
+            <h1>项目记忆</h1>
+            <p>查看项目记录与交接，选择哪些 Agent 可以带着记忆工作。</p>
+          </div>
+          <button class="refresh-button" id="refresh" type="button">重新载入</button>
+        </div>
+        <nav class="tabs" aria-label="控制台页面">
+          <button
+            class="tab"
+            id="tab-map"
+            aria-selected="true"
+            aria-controls="panel-map"
+            type="button"
+          >
+            记忆地图</button
+          ><button
+            class="tab"
+            id="tab-agents"
+            aria-selected="false"
+            aria-controls="panel-agents"
+            type="button"
+          >
+            Agent 管理
+          </button>
+        </nav>
+        <section class="panel" id="panel-map">
+          <section class="flow-panel" aria-labelledby="flow-heading">
+            <div class="section-head">
+              <h2 id="flow-heading">记忆访问预览</h2>
+              <p>按项目和 Agent 规则预览，单次启动可另行关闭</p>
+            </div>
+            <div class="flow">
+              <div class="flow-node" id="node-agent">
+                <span class="node-caption">身份</span
+                ><select class="node-select" id="flow-agent" aria-label="选择 Agent"></select
+                ><span class="node-detail" id="flow-agent-detail">项目 Agent</span>
+              </div>
+              <div class="connector" id="line-one"></div>
+              <div class="flow-node" id="node-policy">
+                <span class="node-caption">访问规则</span
+                ><span class="node-main"
+                  ><span id="policy-name">载入规则</span><span id="policy-mark">···</span></span
+                ><span class="node-detail" id="policy-detail">项目与 Agent 设置</span>
+              </div>
+              <div class="connector" id="line-two"></div>
+              <div class="flow-node" id="node-store">
+                <span class="node-caption">项目记忆库</span
+                ><span class="node-main"
+                  ><span>Markdown 记录</span><span id="flow-count">—</span></span
+                ><span class="node-detail">本地文件 · SQLite 索引</span>
+              </div>
+              <div class="connector" id="line-three"></div>
+              <div class="flow-node" id="node-session">
+                <span class="node-caption">常规启动</span
+                ><span class="node-main"><span id="session-name">上下文待载入</span></span
+                ><span class="node-detail" id="session-detail">按预算筛选相关记忆</span>
+              </div>
+            </div>
+          </section>
+          <div class="stats" aria-label="记忆统计">
+            <div class="stat"><strong id="stat-total">—</strong><span>全部记录</span></div>
+            <div class="stat"><strong id="stat-active">—</strong><span>有效记录</span></div>
+            <div class="stat"><strong id="stat-tasks">—</strong><span>进行中任务</span></div>
+            <div class="stat"><strong id="stat-agents">—</strong><span>已识别 Agent</span></div>
+          </div>
+          <div class="section-head explorer-head">
+            <h2>记忆记录</h2>
+            <p><span id="record-count">等待数据</span><span id="record-limit"></span></p>
+          </div>
+          <section class="explorer" aria-label="记忆记录浏览器">
+            <div class="record-column">
+              <div class="search-row">
+                <input
+                  id="record-search"
+                  type="search"
+                  placeholder="查找标题或内容"
+                  aria-label="查找记忆"
+                /><select id="record-kind" aria-label="按类型筛选">
+                  <option value="">所有类型</option>
+                </select>
+              </div>
+              <div class="record-list" id="record-list">
+                <div class="empty">正在读取本机记忆…</div>
+              </div>
+            </div>
+            <article class="record-detail" id="record-detail">
+              <div class="empty">选择一条记录查看完整内容。记录不会被写入网页缓存。</div>
+            </article>
+          </section>
+          <section class="task-section">
+            <div class="section-head">
+              <h2>进行中的任务</h2>
+              <p>最近更新的任务与交接断点</p>
+            </div>
+            <div class="task-list" id="task-list"><div class="empty">正在读取任务…</div></div>
+          </section>
+          <section class="event-section">
+            <div class="section-head">
+              <h2>最近写入</h2>
+              <p>最近 40 条操作摘要</p>
+            </div>
+            <div class="event-list" id="event-list"><div class="empty">暂无操作</div></div>
+          </section>
+        </section>
+        <section class="panel" id="panel-agents" hidden>
+          <div class="manage-layout">
+            <div>
+              <section class="manage-section">
+                <div class="manage-section-head">
+                  <h2>项目总开关</h2>
+                  <p>关闭后，本项目的记忆命令、MCP 和启动钩子暂停为所有 Agent 读写记忆。管理页仍可查看记录和恢复访问。</p>
+                </div>
+                <div class="project-control">
+                  <div>
+                    <strong id="project-toggle-label">共享记忆可用</strong
+                    ><small>下次调用生效。重新开启后沿用单个 Agent 的设置。</small>
+                  </div>
+                  <label class="switch"
+                    ><input
+                      id="project-toggle"
+                      type="checkbox"
+                      aria-label="启用整个项目的共享记忆"
+                    /><span class="switch-track"></span
+                    ><span class="switch-text" id="project-toggle-text">开启</span></label
+                  >
+                </div>
+              </section>
+              <section class="manage-section">
+                <div class="manage-section-head">
+                  <h2>Agent 访问规则</h2>
+                  <p>
+                    在桌面应用里点“新对话”前，先暂停对应的 Agent。用完再开启。期间同一身份的其他对话也会暂停读写。
+                  </p>
+                </div>
+                <form class="agent-form" id="agent-form">
+                  <input
+                    id="new-agent"
+                    maxlength="80"
+                    placeholder="例如 codex、claude-code 或 research-agent"
+                    aria-label="新 Agent 名称"
+                  /><button class="primary-button" id="agent-submit" type="submit">
+                    添加 Agent
+                  </button>
+                </form>
+                <div class="agent-list" id="agent-list">
+                  <div class="empty">没有已识别的 Agent。可手动添加一个身份。</div>
+                </div>
+              </section>
+            </div>
+            <div>
+              <section class="manage-section">
+                <div class="manage-section-head">
+                  <h2>仅这次启动不带记忆</h2>
+                  <p>命令行启动新进程，暂停它对项目记忆的读取与写入。</p>
+                </div>
+                <div class="isolation-body">
+                  <p>
+                    输入平时的启动命令，选择终端类型，复制后在项目目录运行。下次直接启动即可沿用原设置。
+                  </p>
+                  <div class="command-form">
+                    <input id="agent-command" value="codex" aria-label="Agent 启动命令" /><select
+                      id="shell-type"
+                      aria-label="命令行类型"
+                    >
+                      <option value="powershell">PowerShell</option>
+                      <option value="posix">macOS / Linux</option>
+                    </select>
+                  </div>
+                  <code class="command-code" id="session-command"></code
+                  ><button
+                    class="quiet-button"
+                    id="copy-command"
+                    type="button"
+                    style="margin-top: 9px"
+                  >
+                    复制启动命令
+                  </button>
+                  <p class="isolation-hint">
+                    单次开关需要客户端将 PROJECT_MEMORY_MODE 传给记忆工具。若客户端复用已有进程或过滤环境变量，请提前暂停对应 Agent。已注入的内容、宿主自带记忆和直接读取文件由宿主管理。
+                  </p>
+                </div>
+              </section>
+              <section class="manage-section">
+                <div class="manage-section-head">
+                  <h2>当前项目</h2>
+                  <p>控制台只监听本机回环地址，不对局域网开放。</p>
+                </div>
+                <div class="project-control">
+                  <div><strong>读取范围</strong><small id="scope-label">本地项目记忆</small></div>
+                  <span class="tag">127.0.0.1</span>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+        </div>
+        <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      </main>
+    </div>
+    <script src="./dashboard.js" defer></script>
+  </body>
+</html>

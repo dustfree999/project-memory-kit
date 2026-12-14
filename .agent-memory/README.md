@@ -2,6 +2,10 @@
 
 跨 agent 的项目级共享记忆。仅 Python 3.10+ 标准库，不需要 pip、网络或外部模型。
 
+运行 `python memory.py dashboard`，打开终端显示的本机地址。在「Agent 管理」中可暂停整个项目或某个身份。
+仅本次启动时，可复制隔离命令。`PROJECT_MEMORY_MODE=off` 对收到该环境变量的 CLI、MCP 和 Hook 生效。
+在桌面客户端创建新对话前先暂停对应身份，结束后再恢复。暂停期间跳过记忆读写、租约和交接。
+
 ```bash
 python memory.py init
 python memory.py now

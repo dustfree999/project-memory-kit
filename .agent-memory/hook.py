@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -48,11 +49,13 @@ def read_stdin() -> dict:
         return {}
 
 
-def load_context() -> str:
+def load_context(agent: str, client: str) -> str:
     """生成要注入的文本。失败时返回空串，绝不抛给调用方。"""
     try:
         import memory
 
+        if not memory.agent_memory_enabled(agent, client=client):
+            return ""
         store = memory.MemoryStore()
         store.refresh_projections()
         return (store.home / "NOW.md").read_text(encoding="utf-8")
@@ -60,13 +63,15 @@ def load_context() -> str:
         return ""
 
 
-def main() -> int:
+def main(actor_override: str | None = None, client_override: str | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
 
     payload = read_stdin()
-    client = str(payload.get("client_type") or os.environ.get("AGENT_NAME") or "").lower()
+    actor = str(actor_override or payload.get("agent_name") or os.environ.get("AGENT_NAME") or "")
+    client = str(client_override or payload.get("client_type") or os.environ.get("PROJECT_MEMORY_CLIENT")
+                 or (actor if "kimi" in actor.casefold() else "claude-code")).casefold()
     event = str(payload.get("hook_event_name") or "SessionStart")
     session = str(payload.get("session_id") or "")
     is_kimi = "kimi" in client
@@ -84,17 +89,15 @@ def main() -> int:
         if marker and marker.exists():
             return 0
 
-    text = load_context()
+    text = load_context(actor, client)
     if not text:
         return 0
 
     if is_kimi:
         sys.stdout.write(text)
-        try:
+        if marker:
             marker_dir.mkdir(parents=True, exist_ok=True)
             marker.write_text("1", encoding="utf-8")
-        except Exception:
-            pass
     else:
         sys.stdout.write(json.dumps({
             "hookSpecificOutput": {
@@ -108,8 +111,10 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(main())
-    except SystemExit:
-        raise
+        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+        parser.add_argument("--actor")
+        parser.add_argument("--client")
+        args, extra = parser.parse_known_args()
+        raise SystemExit(0 if extra else main(args.actor, args.client))
     except Exception:
         raise SystemExit(0)

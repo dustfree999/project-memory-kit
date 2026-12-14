@@ -27,7 +27,7 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
         "<absolute-project>/.agent-memory/mcp_server.py"
       ],
       "env": {
-        "AGENT_NAME": "example-agent",
+        "PROJECT_MEMORY_CLIENT": "codex",
         "PYTHONIOENCODING": "utf-8"
       }
     }
@@ -40,7 +40,8 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 配置要点：
 
 - 使用宿主可执行的 Python 和 `mcp_server.py` 绝对路径；客户端工作目录不一定是项目根。
-- `AGENT_NAME` 写入记录的 `agent` 字段；actor 是协作身份，不是认证。默认身份可能随重连/新进程改变，所以先 handoff/release。需要跨重启恢复同一 owner 时，为每个 agent 显式设置稳定且不同的 `AGENT_NAME`，不要让并发 agent 共用一个身份。
+- `AGENT_NAME` 是记录与租约使用的协作 actor，不是访问策略身份或认证。默认值按 MCP 进程生成，不同进程使用不同 lease owner。需要跨重启恢复同一 owner 时，为每个并发进程设置稳定且不同的 `AGENT_NAME`。
+- `PROJECT_MEMORY_CLIENT` 用于匹配控制台中的 Agent 访问规则。共享 Claude/Copilot 配置可按 MCP `clientInfo.name` 识别客户端。不要用 `PROJECT_MEMORY_CLIENT` 代替并发窗口各自的 `AGENT_NAME`。
 - 进程级身份不等于调用者隔离：宿主若让多个子 agent 复用同一 MCP 连接/进程，它们仍共享 actor。本接口没有调用级统一 actor 参数；并发时使用独立服务进程和不同 `AGENT_NAME`，或改用 CLI 显式 `--actor`。
 - `PYTHONIOENCODING=utf-8` 用于稳定中文 stdio 输出。
 - 适配器只写项目目录，不写 home 配置，不调整 trust 或自动批准。
@@ -49,7 +50,7 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 
 ## initialize 工作流提示
 
-`initialize` 结果的 `instructions` 字段提供服务端工作流提示，例如开工读取上下文、收工交接。它只是提示：**不等于宿主强制执行，不等于规则已加载，也不保证模型自动调用工具。** 验收必须观察真实 tool call。
+`initialize` 结果的 `instructions` 字段提供服务端工作流提示，例如开工读取上下文、收工交接。暂停时，tools/resources 列表为空，已缓存工具的直接调用也会被拒绝。工作流提示**不等于宿主强制执行、不等于规则已加载，也不保证模型自动调用工具**。验收必须观察真实 tool call。
 
 ## 15 个工具
 
@@ -109,7 +110,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
 ## 安全
 
 - 工具输出会进入宿主和模型上下文，可能发送给模型提供商；不要读写密钥、令牌或个人身份信息。
-- server 没有网络监听、认证或授权；安全边界是宿主的进程和文件权限。
+- MCP stdio server 没有网络监听。Agent 管理控制台是单独的 loopback 服务，受本机每次启动生成的随机令牌保护，不提供用户账户系统。
 - 只把客户端指向信任的 `mcp_server.py` 副本；它会导入同目录 `memory.py`。
 
 ## 示例声明
