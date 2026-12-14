@@ -1,11 +1,10 @@
 ---
-description: 项目共享记忆——开工前读取，收工前交接
+description: 项目共享记忆：开工恢复、记录决策、收工交接
 alwaysApply: true
 ---
 
-本项目使用 `.agent-memory/` 作为跨 agent 共享记忆。
+# 项目共享记忆
 
-开工前运行 `python .agent-memory/memory.py now` 和
-`python .agent-memory/memory.py context "<任务描述>"`。
-收工前运行 `python .agent-memory/memory.py handoff ...`。
-完整规则见 `.agent-memory/PROTOCOL.md`。
+从项目根目录运行 `python memory.py now`，再 `python memory.py context "任务描述"`。
+遵循项目根目录 AGENTS.md、.agents/skills/project-memory/SKILL.md 与
+.agent-memory/PROTOCOL.md；只引用本项目记忆。结束前 handoff，随后释放任务租约。

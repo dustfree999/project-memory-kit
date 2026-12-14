@@ -15,7 +15,7 @@
 ## 开发环境
 
 ```bash
-git clone <repository-url> project-memory-kit
+git clone https://github.com/dustfree999/project-memory-kit.git project-memory-kit
 cd project-memory-kit
 python demo.py
 ```
@@ -62,7 +62,7 @@ python tools/check_release.py
 ## 代码约定
 
 - 只用标准库；不要新增运行时依赖。
-- 保持 `memory.py` 自包含，能原样复制到项目的 `.agent-memory/`。
+- 保持五个安装白名单文件可原样复制到项目的 `.agent-memory/`；客户端路径、模板和合并策略集中在 `clients.py` registry。
 - 文件写入使用临时文件 + 原子替换；不要直接覆盖可能被其他进程读取的文件。
 - 需要并发写入时使用现有 `.lock` 机制；不要引入新的锁协议。
 - Windows 和 POSIX 都要考虑：文件锁、路径分隔符、编码、换行、`os.replace` 的权限错误。
@@ -71,7 +71,7 @@ python tools/check_release.py
 - 不要物理删除记忆文件；用状态、归档和版本。
 - 不要手改派生的 `NOW.md`、`MEMORY.md`、`BOARD.md`、`HANDOFF.md`、`CURRENT.json`；改生成逻辑。
 - 记录格式是 JSON front matter，不是 YAML；解析要兼容 CRLF。
-- 任何新增的 CLI/MCP 接口要同步更新文档和测试；MCP 工具表必须与实现一致（当前 14 个工具，包含 `memory_update`，没有 `memory_history`），不能声称存在尚未实现的工具。
+- 任何新增的 CLI/MCP 接口要同步更新文档和测试；MCP 工具表必须与实现一致（当前 15 个工具，包含 `memory_update`、`memory_task_release`，没有 `memory_history`），不能声称存在尚未实现的工具。
 
 ## 文档约定
 
@@ -79,7 +79,8 @@ python tools/check_release.py
 - 命令示例要能在仓库当前布局下执行；路径用占位符，不写本机绝对路径。
 - 不写真实项目名、人名、客户名或内部目录。
 - 示例数据必须明确标注“虚构”。
-- 限制要写清楚：关键词检索不是向量检索；预算是字符；置顶有上限；`export` 不是全量备份；`verify` 不证明事实；`verify-record` 不执行命令；`history` 不是回滚；模型上下文可能外发；任务租约不是业务锁；MCP 有 `memory_update` 但没有 `memory_history`；归档会搬文件。
+- 限制要写清楚：关键词检索不是向量检索；预算是字符；置顶有上限；`export` 不是全量备份；`verify` 不证明事实；`verify-record` 不执行命令；`history` 不是回滚；模型上下文可能外发；任务租约不是业务锁；MCP 有 `memory_update`/`memory_task_release` 但没有 `memory_history`；归档会搬文件。
+- 客户端文档必须区分官方格式、配置/进程检查、原生发现、宿主连接和模型调用；不能从文件存在推断宿主兼容。manual 理由、host 未验证项和官方来源见 [CLIENTS.md](CLIENTS.md)。
 - 不要编造第三方许可证、原创性保证或法务结论。来源说明见 [PROVENANCE.md](PROVENANCE.md)。
 
 ## 不要提交的内容
@@ -92,7 +93,7 @@ python tools/check_release.py
 - `.agent-memory/.kit-install.json`；
 - `.demo/`；
 - `.venv/`、缓存、`.env`；
-- 本机 `.mcp.json`、`.claude/settings.json`、`.claude/settings.local.json`。
+- 本机客户端 MCP/Hook 配置和 `.agent-memory/integrations/` snippets；canonical Skill、薄入口和规则模板不属于本机路径清单。
 
 提交前检查：
 

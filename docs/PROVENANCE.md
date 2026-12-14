@@ -6,11 +6,12 @@
 
 具体边界：
 
-- 初始实现文件（`memory.py`、`mcp_server.py`、`hook.py` 和测试模块）改编自该私人原型。
+- 初始实现文件（`memory.py`、`mcp_server.py`、`hook.py` 和测试模块）改编自该私人原型；本轮新增 `clients.py` 与客户端适配文档。
 - README、`docs/`、demo 和发布检查脚本是为这个工具包重新编写的。
 - 没有复制原型的 `records/`、`tasks/`、`events/`、`archive/`、`versions/`、真实任务、真实决策、真实日志或本机绝对路径。
 - 本文档不写出私人原型的项目名、人名、客户名或目录。
-- demo 和文档中的任务、文件名、决策、端口、测试输出全部是虚构示例；`examples/fictional.json` 和 `.demo/` 是明确标注 FICTIONAL 的 fixture。
+- demo 和文档中的任务、文件名、决策、端口是虚构示例；示例代码块里的演示输出也是虚构。`examples/fictional.json` 和 `.demo/` 是明确标注 FICTIONAL 的 fixture。
+- **虚构示例不包括实际验收记录。** [VALIDATION.md](VALIDATION.md) 与 [CLIENT-HOST-VALIDATION.md](CLIENT-HOST-VALIDATION.md) 记录真实执行的命令、观察结果和未验证边界，不应被改写成虚构输出。
 
 ## 关于历史注释
 
@@ -56,7 +57,7 @@ MIT 许可证允许使用、复制、修改、合并、发布、分发、再许�
 
 ## 虚构数据声明
 
-demo、README、docs 和测试里的任务、决策、端口、文件名、路径和输出都是虚构或示意，不是任何真实项目的业务事实。不要把 demo 数据当成仓库的真实记忆，也不要把它复制进生产记忆库。
+demo、README、docs 和测试里的任务、决策、端口、文件名、路径及标注为示例的输出都是虚构或示意，不是任何真实项目的业务事实。实际验收文档中的命令与观察结果不属于虚构示例；不要把 demo 数据当成仓库真实记忆，也不要复制进生产记忆库。
 
 ## 变更记录
 

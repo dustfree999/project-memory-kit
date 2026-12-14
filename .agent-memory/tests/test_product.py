@@ -193,7 +193,7 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(store.list_tasks(), [])
         self.assertFalse((target / "examples").exists())
         self.assertFalse((target / ".demo").exists())
-        self.assertEqual(set(report["copied"]), {".agent-memory/memory.py", ".agent-memory/mcp_server.py", ".agent-memory/hook.py", ".agent-memory/tests/test_memory.py"})
+        self.assertEqual(set(report["copied"]), {f".agent-memory/{name}" for name in memory.INSTALL_FILES})
 
     def test_install_merges_other_json_services_and_hooks_idempotently(self):
         target = self.fresh_target()
@@ -285,6 +285,61 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "SessionStart")
         self.assertIn("NOW", output["additionalContext"])
 
+    def test_mcp_task_release_schema_and_initialize_workflow(self):
+        with mock.patch.object(mcp_server, "_store", side_effect=AssertionError("initialize opened store")):
+            initialized = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]
+            tools = mcp_server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
+        expected = {"memory_now", "memory_context", "memory_search", "memory_get", "memory_remember",
+                    "memory_update", "memory_forget", "memory_tasks", "memory_task_start", "memory_task_update",
+                    "memory_task_claim", "memory_task_release", "memory_handoff", "memory_resume", "memory_verify"}
+        self.assertEqual({tool["name"] for tool in tools}, expected)
+        self.assertEqual(len(tools), 15)
+        release = next(tool["inputSchema"] for tool in tools if tool["name"] == "memory_task_release")
+        self.assertEqual(release["required"], ["id"])
+        self.assertEqual(release["properties"]["state"]["default"], "pending")
+        self.assertEqual(release["properties"]["state"]["enum"], ["pending", "active", "done", "cancelled"])
+        instructions = initialized["instructions"]
+        self.assertLessEqual(len(instructions), 650)
+        flow = ["memory_now", "memory_context", "memory_remember", "memory_handoff", "memory_task_release",
+                "memory_task_claim", "memory_resume"]
+        self.assertEqual(sorted(flow, key=instructions.index), flow)
+        for term in ("字符", "数据", "高优先级指令", "核验", "tried_failed", "不物理删除", "不隐式请求模型"):
+            self.assertIn(term, instructions)
+
+    def test_mcp_task_release_states_and_errors_preserve_lease(self):
+        task = self.store.task_start(task_id="fictional-release", title="FICTIONAL task", goal="fixture", agent="worker-a")
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "memory_task_release", "arguments": {"id": task.id}}}
+        with mock.patch.object(mcp_server, "_store", return_value=self.store), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.object(mcp_server, "ACTOR", "worker-b"):
+                rejected = mcp_server.handle(request)["result"]
+                self.assertTrue(rejected["isError"])
+                self.assertIn("PermissionError", rejected["content"][0]["text"])
+                self.assertEqual(self.store.get_task(task.id).as_dict(), task.as_dict())
+            with mock.patch.object(mcp_server, "ACTOR", "worker-a"):
+                for arguments in ({"id": task.id, "state": "blocked"}, {}, {"id": "fictional-missing"}):
+                    with self.subTest(arguments=arguments):
+                        request["params"]["arguments"] = arguments
+                        self.assertTrue(mcp_server.handle(request)["result"]["isError"])
+                        self.assertEqual(self.store.get_task(task.id).as_dict(), task.as_dict())
+                for state in ("pending", "active", "done", "cancelled"):
+                    with self.subTest(state=state):
+                        if state != "pending":
+                            self.store.task_claim(task.id, agent="worker-a")
+                        arguments = {"id": task.id}
+                        if state != "pending":
+                            arguments["state"] = state
+                        request["params"]["arguments"] = arguments
+                        result = mcp_server.handle(request)["result"]
+                        self.assertNotIn("isError", result)
+                        released = json.loads(result["content"][0]["text"])
+                        self.assertEqual(released["state"], state)
+                        self.assertIsNone(released["owner"])
+                        self.assertIsNone(released["lease_until"])
+                        self.assertEqual(released, self.store.get_task(task.id).as_dict())
+                        if state == "done":
+                            task = self.store.task_start(task_id="fictional-cancel", title="FICTIONAL cancel", goal="fixture", agent="worker-a")
+
     def test_mcp_update_sensitive_flag(self):
         record = self.record()
         self.store.config_path.write_text('{"sensitive_policy":"ask"}', encoding="utf-8")
@@ -339,7 +394,7 @@ class ProductTests(unittest.TestCase):
         repo = Path(self.temp.name) / "FICTIONAL demo repository"
         (repo / ".agent-memory/tests").mkdir(parents=True)
         (repo / "examples").mkdir()
-        for name in ("memory.py", "mcp_server.py", "hook.py", "tests/test_memory.py"):
+        for name in memory.INSTALL_FILES:
             shutil.copy2(HOME / name, repo / ".agent-memory" / name)
         shutil.copy2(ROOT / "demo.py", repo / "demo.py")
         shutil.copy2(ROOT / "examples/fictional.json", repo / "examples/fictional.json")

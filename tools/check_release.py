@@ -13,7 +13,15 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNTIME_DIRS = {"records", "tasks", "events", "archive", "versions"}
+RUNTIME_DIRS = {"records", "tasks", "events", "archive", "versions", "integrations"}
+# 适配器生成的文件含本机解释器和 server 路径，不随源码发行。
+LOCAL_CLIENT_CONFIGS = {
+    ".mcp.json", ".claude/settings.local.json", ".claude/settings.json",
+    ".codex/config.toml", ".cursor/mcp.json", ".gemini/settings.json",
+    ".kimi-code/mcp.json",
+    ".vscode/mcp.json", ".roo/mcp.json", "opencode.json", "opencode.jsonc",
+    ".agent-memory/.clients-install.json",
+}
 PRIVATE_PATH = re.compile(
     r"(?<![\w])(?:[A-Za-z]:[\\/](?![@\[\](){}?*+])[^\s\"'<>]+|/(?:Users|home)/[^\s/\"'<>]+)"
 )
@@ -51,7 +59,7 @@ def inspect_file(relative: str, content: bytes) -> list[str]:
         errors.append("runtime demo/cache data")
     if path.name in {"config.json", ".kit-install.json", ".lock", "NOW.md", "MEMORY.md", "BOARD.md", "HANDOFF.md", "CURRENT.json"} and ".agent-memory" in parts:
         errors.append("local runtime/config projection")
-    if path.name in {".mcp.json", ".env", "credentials.json"} or relative.replace("\\", "/") in {".claude/settings.local.json", ".claude/settings.json"}:
+    if path.name in {".mcp.json", ".env", "credentials.json"} or relative.replace("\\", "/") in LOCAL_CLIENT_CONFIGS:
         errors.append("local configuration may contain private paths or credentials")
     if path.suffix.lower() in {".sqlite", ".sqlite3", ".db", ".pyc"} or ".sqlite3-" in path.name or content.startswith(b"SQLite format 3\0"):
         errors.append("database/compiled runtime file")

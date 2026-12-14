@@ -2,11 +2,11 @@
 
 给多个 AI coding agent 共用的一套本地项目记忆。记录写在 Markdown，SQLite 只做可重建索引；通过 CLI、MCP 或会话钩子读写。只用 Python 标准库（3.10+）。
 
-> 状态：v0.1.0，未发布。接口、文件布局和默认值仍可能变化。
+> 状态：v0.1.0 源码（含本轮客户端适配与标准 Skill 入口）已公开于 GitHub `main` 分支，但尚无 tag 或 package。接口、文件布局和默认值仍可能变化。
 >
 > 本仓库不附带真实记忆。README、docs、`examples/` 和 demo 里的业务任务、文件名、决策及端口示例均为虚构，不是任何真实项目或个人的业务事实。[本地验收记录](docs/VALIDATION.md)单独记录实际执行的测试结果与未验证边界。
 >
-> 运行时记忆、本机 `config.json`、`.mcp.json`、`.claude/settings.local.json`、`.agent-memory/.kit-install.json` 和投影文件不提交，因此 clone 不会带上作者的本机绝对路径。这些内容由 `init` 在本机生成；生成配置后，还需要在客户端显式授权/启用 MCP 或钩子，写文件本身不等于宿主已加载。
+> 运行时记忆、本机 `config.json`、各客户端 MCP/Hook 配置、`.agent-memory/integrations/`、`.agent-memory/.kit-install.json` 和投影文件不提交，因此 clone 不会带上作者的本机绝对路径。这些内容由 `init` 在本机生成；生成配置后，还需要在客户端显式授权/启用 MCP 或钩子，写文件本身不等于宿主已加载。
 
 ## 它解决什么问题
 
@@ -18,14 +18,14 @@
 - `lesson`：踩坑后的可复用经验
 - `handoff`：任务断点，含“尝试过但失败”的路径
 
-它刻意保持小：一个自包含的 Python 文件、一个 MCP server、一个可选的会话钩子；没有服务端、没有 API key、没有第三方运行时依赖。
+它刻意保持小：一个小型 Python CLI、一个 MCP server、一个可选的会话钩子；没有服务端、没有 API key、没有第三方运行时依赖。
 
 ## 5 分钟快速开始
 
 ### 1. 跑一遍虚构 demo
 
 ```bash
-git clone <repository-url> project-memory-kit
+git clone https://github.com/dustfree999/project-memory-kit.git project-memory-kit
 cd project-memory-kit
 python demo.py
 ```
@@ -48,9 +48,11 @@ python memory.py context "第一次使用 project-memory-kit"
 
 - `.agent-memory/` 下的 `PROTOCOL.md`、`POLICY.md`、`README.md`、`config.json` 和空布局；
 - 项目根的启动器 `memory.py`、`agent-memory`、`agent-memory.cmd`；
-- `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursor/`、`.trae/`、`.clinerules/`、`.github/copilot-instructions.md` 等入口文件；
+- 默认 `claude-code,generic`：`AGENTS.md`、`CLAUDE.md`、canonical `.agents/skills/project-memory/SKILL.md` 和 Claude 薄入口；不再默认生成所有客户端入口；
 - `.mcp.json` 和 `.claude/settings.local.json` 的本机接线；
 - `.agent-memory/.kit`、`.agent-memory/.kit-install.json`、索引和投影文件。
+
+用 `--clients CSV` 显式选择其他 profile；`generic` 始终保留。`clients` 列 profile，`clients --client NAME` 只读预览，`--check` 只检查配置层，`--apply` 仅用于已安装 kit。完整矩阵见 [docs/CLIENTS.md](docs/CLIENTS.md)。
 
 已存在的自定义文件会保留，并在输出 JSON 的 `manual` 里报告；冲突不会被静默覆盖。`now` 打印约 1400 字符的热卡片；`context` 按字符预算输出一段可直接塞进提示词的 Markdown。
 
@@ -103,15 +105,15 @@ python memory.py now
 
 安装边界：
 
-- `install` 只复制四个工具白名单文件：`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
+- `install` 只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
 - 如果目标 `.agent-memory/` 非空且没有本工具的 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。先备份，再决定迁移方式。
 - `records/`、`tasks/`、`config.json` 永远不会被覆盖；已有记忆会保留。
 - 已存在的自定义生成文件（入口文件、协议文档、根启动器等）会保留，并列入输出的 `manual`；由上次安装管理且未改动的文件会更新。
-- **四个工具文件会被覆盖**；升级旧项目前，先备份对这些文件的定制。
-- `.mcp.json` 和 `.claude/settings.local.json` 会尝试合并；已有不同服务/钩子会列入 `manual`，不会静默覆盖。
+- **五个工具文件会被覆盖**；升级旧项目前，先备份对这些文件的定制。
+- 选中客户端的项目配置会尝试合并；已有不同服务/钩子或不能安全保留的 TOML/JSONC 会列入 `manual`，不会静默覆盖。
 - 安装不会迁移或合并配置，也不会替你判断旧记忆是否仍然成立。装完先跑 `verify` 和 `doctor`。
 
-**`install` 不会修改目标项目根的 `.gitignore`。** 仓库里的 `.gitignore` 只保护 kit 自身；安装到别的项目后，运行时数据（`records/`、`tasks/`、`events/`、`archive/`、`versions/`）、SQLite 索引和投影文件，以及本机配置（`.mcp.json`、`.claude/settings.local.json`、`.agent-memory/.kit-install.json`）不会自动被忽略。参考 kit 根 `.gitignore` 在目标项目补充规则，并在提交前检查 `git status`。如果你明确想把自己的记忆提交进版本库，那是显式选择；本工具不宣称能阻止秘密被提交。
+**`install` 不会修改目标项目根的 `.gitignore`。** 仓库里的 `.gitignore` 只保护 kit 自身；安装到别的项目后，运行时数据（`records/`、`tasks/`、`events/`、`archive/`、`versions/`）、SQLite 索引和投影文件，以及各客户端本机配置、`.agent-memory/integrations/` snippets 和 `.agent-memory/.kit-install.json` 不会自动被忽略。参考 kit 根 `.gitignore` 在目标项目补充规则，并在提交前检查 `git status`。如果你明确想把自己的记忆提交进版本库，那是显式选择；本工具不宣称能阻止秘密被提交。
 
 完整步骤、升级与回滚见 [docs/INSTALL.md](docs/INSTALL.md)。
 
@@ -120,17 +122,19 @@ python memory.py now
 | 方式 | 怎么接 | 宿主实际加载什么 | 边界 |
 | --- | --- | --- | --- |
 | CLI | 直接运行 `python memory.py ...`（或 `.agent-memory/memory.py`） | 你自己运行命令时的输出 | 始终可用；不依赖宿主 |
-| MCP | `init`/`install` 尝试合并 `.mcp.json`，仍要在客户端启用/信任 | 客户端支持 MCP 时，模型可调用 tools；resources 是否自动读取由宿主决定 | 需要客户端支持、配置、信任和权限；生成配置不等于加载 |
-| Hook | `init`/`install` 尝试合并 `.claude/settings.local.json` 的 `SessionStart` 钩子 | 宿主支持该事件并执行项目钩子时，把 `NOW.md` 注入上下文 | 各宿主协议不同；写入设置不等于宿主会加载 |
-| 入口文件 | `init` 生成 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md` 等 | 宿主按自己的规则决定何时读取 | 只是提示文件；Claude Code 在存在 `CLAUDE.md` 时可能不读 `AGENTS.md`，所以生成的 `CLAUDE.md` 用 `@AGENTS.md` 导入 |
+| MCP | 默认只接 `claude-code,generic`；其他宿主用 `--clients` 或 `clients --client` 显式选择 | 宿主支持、信任并加载 MCP 时，模型可调用 tools；resources 由宿主决定 | 配置层可离线检查；文件存在、握手或 instructions 都不等于宿主加载/调用 |
+| Hook | 仅 `claude-code` 尝试合并 `.claude/settings.local.json` 的 `SessionStart` | 宿主执行项目钩子时，把 `NOW.md` 注入上下文 | 当前 `kimi-code` 无已验证 hook；legacy Kimi 不自动接线；非 Claude 不套 JSON 信封 |
+| 规则 / Skill | 生成 `AGENTS.md`、canonical Skill 和选中宿主的规则/薄入口 | 宿主按自己的规则决定是否发现、何时读取 | 只是工作流提示；不保证加载或模型自动调用，不再默认生成所有客户端入口 |
 
 细节：
 
+- [docs/CLIENTS.md](docs/CLIENTS.md)：完整客户端矩阵、官方来源、支持层级和本机端到端验收提示。
 - [docs/CLI.md](docs/CLI.md)：全部命令、参数、退出码。
-- [docs/MCP.md](docs/MCP.md)：14 个 MCP 工具、resources、客户端配置和加载边界。
-- [docs/HOOKS.md](docs/HOOKS.md)：Claude Code、Kimi Code 的钩子差异和幂等处理。
+- [docs/MCP.md](docs/MCP.md)：15 个 MCP 工具、resources、客户端配置和加载边界。
+- [docs/HOOKS.md](docs/HOOKS.md)：Claude Code 自动接线、legacy Kimi 分支和协议边界。
+- [docs/CLIENT-HOST-VALIDATION.md](docs/CLIENT-HOST-VALIDATION.md)：Codex 原生连接、15 工具发现和程序直接 `memory_now`，以及 Claude Pending approval 的实测；模型自动选择与 A/B 模型接力未验证。
 
-**MCP 工具表有 14 个工具，包含记录级 `memory_update`，但没有 `memory_history`。** 需要看历史版本、`gc`、`export`、`events`、`install` 时，用 CLI。
+**MCP 工具表有 15 个工具，包含 `memory_task_release` 和记录级 `memory_update`，但没有 `memory_history`。** 需要看历史版本、`gc`、`export`、`events`、`install` 时，用 CLI。`initialize.instructions` 只是工作流提示，不是强制执行。
 
 ## update、supersede 与“永不物理删除”
 
@@ -151,7 +155,7 @@ python memory.py now
 
 - **预算按字符算，不按 token 算。** `context` 默认 6000 字符，`now` 默认 1400 字符，见 `config.json` 的 `context_budget` / `now_budget`。模型的分词器和 token 计数不同，不要把字符预算当成精确的 token 预算。超限时通常会写出截断标记；极小剩余预算可能直接省略。
 - **置顶有上限。** `context` 最多放 5 条置顶记录，而且仍受总字符预算约束；它不是“无论多小预算都保证出现”。约束区最多占预算的 40%。
-- **并发是单机协作，不是分布式系统。** 写入用 `.lock` 文件锁 + 原子替换；SQLite 只做索引，连接超时 15 秒。任务租约是协作约定：`task-start` 默认持有 60 分钟，`task-claim` 默认 30 分钟（1–1440 分钟），过期后别人可以接管。**租约不是业务锁**，也不是权限边界。
+- **并发是单机协作，不是分布式系统。** 写入用 `.lock` 文件锁 + 原子替换；SQLite 只做索引，连接超时 15 秒。任务租约是协作约定：`task-start` 默认持有 60 分钟，`task-claim` 默认 30 分钟（1–1440 分钟），过期后别人可以接管。**租约不是业务锁**，也不是权限边界。MCP actor 只是协作身份，不是认证；默认身份可能随新进程变化，交接后先 release。需要跨重启恢复同一 owner 时显式设置稳定且各 agent 不同的 `AGENT_NAME`，不要让并发 agent 共用一个身份。
 - **备份要复制整个 `.agent-memory/` 目录**，包括 `records/`、`tasks/`、`events/`、`versions/`、`archive/` 和 `config.json`；索引和投影文件可重建。`export` 只导出索引中的记录和任务，**不是全量备份**：不含审计日志、历史版本、归档文件和配置，而且包含本机绝对路径。备份、恢复、审计和归档的完整说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 ## 安全
@@ -161,7 +165,7 @@ python memory.py now
 - `off` 完全不检查，不建议。
 - 记忆是本地明文文件，没有加密、认证或访问控制。放进 Git、备份或同步盘后，历史里可能长期保留。
 - `context`、`NOW.md`、MCP 工具输出和钩子注入的内容都可能进入模型上下文，进而发送给模型提供商。是否外发、保留多久，取决于宿主和提供商。
-- `init`/`install` 生成的 `.mcp.json`、`.claude/settings.local.json`、`.agent-memory/.kit-install.json` 和 `CURRENT.json` 含本机绝对路径；不要提交，分享前先脱敏。
+- `init`/`install` 生成的各客户端本机配置、`.agent-memory/integrations/` snippets、`.agent-memory/.kit-install.json` 和 `CURRENT.json` 含本机绝对路径；不要提交，分享前先脱敏。
 
 详见 [docs/SECURITY.md](docs/SECURITY.md)。
 
@@ -178,9 +182,10 @@ python memory.py now
 | `history` 不是回滚 | 只保存标题/正文修改前的快照；元数据修改只记事件，不保证恢复旧值。 |
 | 模型上下文可能外发 | 钩子、MCP 和 `context` 的输出都可能进入第三方模型。 |
 | 任务租约不是业务锁 | 它是 agent 之间的协作约定，不是事务、分布式锁或权限系统。 |
-| MCP 不是 CLI 的全集 | 14 个工具，包含 `memory_update`，但没有 `memory_history`，也没有 `gc`/`export`/`events`/`install`。 |
+| MCP 不是 CLI 的全集 | 15 个工具，包含 `memory_task_release`、`memory_update`，但没有 `memory_history`，也没有 `gc`/`export`/`events`/`install`。 |
+| 宿主适配只到配置层 | 官方格式和文件生成不证明宿主发现、加载或模型调用；manual profile 还需 GUI/原配置合并。 |
 | 归档会搬文件 | `gc --apply` 后内容还在，但文件从 `records/` 移到 `archive/`，不再参与检索。 |
-| 安装有覆盖边界 | 四个工具文件会覆盖；自定义生成文件保留并列入 `manual`；未标记的非空 `.agent-memory` 会被拒绝。 |
+| 安装有覆盖边界 | 五个工具文件会覆盖；自定义生成文件保留并列入 `manual`；未标记的非空 `.agent-memory` 会被拒绝。 |
 | demo 是虚构的 | 不要把 demo 里的决策、任务、端口当成真实业务事实。 |
 
 完整清单见 [docs/LIMITATIONS.md](docs/LIMITATIONS.md)。
@@ -198,8 +203,10 @@ python memory.py now
 | `.agent-memory/NOW.md` 等 | 派生 | 热卡片、索引、看板、交接、机器视图；勿手改 |
 | `.agent-memory/.kit` | 标记 | 标识该目录由本工具管理 |
 | `.agent-memory/.kit-install.json` | 本机清单 | 记录受管文件哈希与接线；不要提交 |
+| `.agents/skills/project-memory/SKILL.md` | canonical Skill | 统一工作流；可发布，不代表宿主自动发现/调用 |
 | `memory.py` / `agent-memory` / `agent-memory.cmd` | 启动器 | 由 `init`/`install` 生成，按自身目录定位项目 |
-| `.mcp.json` / `.claude/settings.local.json` | 本机接线 | 由 `init`/`install` 合并；含绝对路径，不要提交 |
+| 各客户端 MCP/Hook 配置 | 本机接线 | 按选中 profile 合并；含绝对路径，不要提交 |
+| `.agent-memory/integrations/` | 本机片段 | manual MCP/规则片段；含绝对路径，不要提交 |
 | `examples/fictional.json` | 静态 fixture | 明确标注 FICTIONAL 的演示数据 |
 | `demo.py` | 演示 | 虚构数据，写入被忽略的 `.demo/` |
 | `tools/check_release.py` | 发布检查 | 发布前预检；具体检查项以脚本为准 |
@@ -209,6 +216,8 @@ python memory.py now
 
 - [5 分钟快速开始](docs/QUICKSTART.md)
 - [安装、升级与宿主接线](docs/INSTALL.md)
+- [客户端适配矩阵与验收](docs/CLIENTS.md)
+- [原生客户端发现验证](docs/CLIENT-HOST-VALIDATION.md)
 - [CLI 参考](docs/CLI.md)
 - [MCP server 与工具表](docs/MCP.md)
 - [会话钩子](docs/HOOKS.md)

@@ -47,7 +47,7 @@ python .agent-memory/memory.py --actor claude remember \
 
 | 分组 | 命令 |
 | --- | --- |
-| 安装与检查 | `init`、`install`、`doctor`、`verify`、`index` |
+| 安装与检查 | `init`、`install`、`clients`、`doctor`、`verify`、`index` |
 | 读取 | `now`、`context`、`resume`、`search`、`get`、`list`、`tasks` |
 | 写入记忆 | `remember`、`update`、`history`、`supersede`、`forget`、`ask`、`resolve`、`verify-record` |
 | 任务与交接 | `task-start`、`task-update`、`task-claim`、`task-release`、`task-close`、`handoff` |
@@ -61,7 +61,9 @@ python .agent-memory/memory.py --actor claude remember \
 python memory.py init
 ```
 
-为当前项目生成记忆布局、`config.json`、协议/策略文档、根启动器、入口文件，并尝试合并 `.mcp.json` 和 `.claude/settings.local.json` 的本机接线。它还会创建 `.agent-memory/.kit`、`.agent-memory/.kit-install.json`、索引和投影文件。
+为当前项目生成记忆布局、`config.json`、协议/策略文档、根启动器和选中客户端的规则/Skill/配置。它还会创建 `.agent-memory/.kit`、`.agent-memory/.kit-install.json`、索引和投影文件。
+
+`--clients CSV` 缺省为 `claude-code,generic`。显式 CSV 时始终保留 `generic`，只生成名单中的其他入口，不再默认铺满所有客户端。默认 Claude 接线尝试合并 `.mcp.json` 和 `.claude/settings.local.json`；其他路径/schema 见 [CLIENTS.md](CLIENTS.md)。
 
 已存在的自定义文件会保留并列入 `manual`；由上次安装管理且未改动的文件会更新。输出 JSON 包含 `memory_home`、`created`、`skipped_existing`、`manual`、`wiring`、`host_activation`、`next`。生成配置不等于宿主已经加载。
 
@@ -73,15 +75,31 @@ python memory.py install --target /path/to/existing-project
 
 目标目录必须已经存在。如果目标 `.agent-memory/` 非空且没有本工具的 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。
 
-`install` 只复制四个工具白名单文件：`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`，然后执行与 `init` 相同的脚手架。
+`install --clients CSV` 的默认值和选择规则与 `init` 相同。它只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`，然后执行与 `init` 相同的脚手架。
 
 边界：
 
 - 不覆盖 `records/`、`tasks/`、`config.json`。
 - 已存在的自定义生成文件（入口文件、协议文档、根启动器等）保留，并列入 `manual`；由上次安装管理且未改动的文件会更新。
-- 四个工具文件会被覆盖。
-- `.mcp.json` / `.claude/settings.local.json` 会尝试合并；冲突项列入 `manual`。
+- 五个工具文件会被覆盖。
+- 选中客户端的项目配置会尝试合并；冲突或不能安全修改的 TOML/JSONC 列入 `manual`，原文件保留。
 - 输出 JSON，包含 `copied`、`target`、`memory_home`、`created`、`skipped_existing`、`manual`、`wiring`、`host_activation`、`next`。
+
+### `clients`
+
+```bash
+python memory.py clients
+python memory.py clients --client cursor
+python memory.py clients --client cursor --check
+python memory.py clients --client cursor --apply
+```
+
+- 不带参数：列出 profile、规则/技能目录、MCP schema、支持层级、manual 理由和官方来源。
+- `--client NAME`：只读预览所选 profile 与通用入口，不写文件、不创建记忆库。
+- `--check`：只读检查配置是否符合计划、是否存在冲突/manual；不证明宿主发现、连接或模型调用。
+- `--apply`：仅对已 `init`/`install` 的项目写适配配置和本机清单，不改记忆记录或索引。
+- `--apply` 与 `--check` 互斥，并且都要求 `--client`。
+- 完全不写客户端 home，不调整 trust/自动批准；完整 profile 矩阵见 [CLIENTS.md](CLIENTS.md)。
 
 ### `doctor`
 
@@ -413,7 +431,7 @@ MCP server 不沿用这些退出码：工具错误会变成 `isError: true` 的�
 
 ## 与 MCP 的差距
 
-MCP 暴露 14 个工具，包含记录级 `memory_update`，但没有 `memory_history`，也没有 `gc`、`export`、`events`、`install`。需要这些操作时用 CLI。详见 [MCP.md](MCP.md)。
+MCP 暴露 15 个工具，包含 `memory_task_release` 和记录级 `memory_update`，但没有 `memory_history`，也没有 `gc`、`export`、`events`、`install`。需要这些操作时用 CLI。`memory_task_release` 的 `id` 必填，`state` 可选 `pending`/`active`/`done`/`cancelled`，默认 `pending`。详见 [MCP.md](MCP.md)。
 
 ## 示例声明
 

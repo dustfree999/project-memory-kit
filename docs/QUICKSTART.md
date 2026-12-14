@@ -11,7 +11,7 @@
 ## 路径 A：只跑虚构 demo
 
 ```bash
-git clone <repository-url> project-memory-kit
+git clone https://github.com/dustfree999/project-memory-kit.git project-memory-kit
 cd project-memory-kit
 python demo.py
 ```
@@ -33,13 +33,15 @@ python memory.py now
 - 创建 `.agent-memory/records/`、`tasks/`、`events/`、`archive/`、`versions/`；
 - 创建 `.agent-memory/PROTOCOL.md`、`POLICY.md`、`README.md`、`config.json`（如果不存在）；
 - 创建根启动器 `memory.py`、`agent-memory`、`agent-memory.cmd`；
-- 在项目根创建 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursor/rules/agent-memory.mdc`、`.trae/rules/agent-memory.md`、`.clinerules/agent-memory.md`、`.github/copilot-instructions.md`；
+- 默认选择 `claude-code,generic`：创建 `AGENTS.md`、canonical `.agents/skills/project-memory/SKILL.md`、`CLAUDE.md` 和 Claude 薄入口；不再默认生成其他所有客户端入口；
 - 尝试合并 `.mcp.json` 和 `.claude/settings.local.json` 的本机接线；
 - 创建 `.agent-memory/.kit`、`.agent-memory/.kit-install.json`、索引和投影文件。
 
+其他客户端用 `python memory.py init --clients cursor,codex` 这样的 CSV 显式选择；`generic` 始终保留。矩阵见 [CLIENTS.md](CLIENTS.md)。
+
 已存在的自定义文件会保留，并在输出 JSON 的 `manual` 里报告；由上次安装管理且未改动的文件会更新。`now` 打印约 1400 字符的热卡片。此时还没有任何真实记忆，只有空布局和本机配置。
 
-> 生成的是本机路径（尤其是 `.mcp.json`、`.claude/settings.local.json`、`.agent-memory/.kit-install.json` 和 `CURRENT.json`），kit 仓库的根 `.gitignore` 已排除。不要提交；`install` 到其它项目不会修改目标 `.gitignore`，见路径 C。
+> 各客户端本机配置、`.agent-memory/integrations/` snippets、`.agent-memory/.kit-install.json` 和 `CURRENT.json` 含本机路径，必须忽略，不要提交；canonical Skill、薄入口和规则模板可以发布。`install` 到其它项目不会修改目标 `.gitignore`，见路径 C。
 
 ## 路径 C：安装到已有项目（推荐）
 
@@ -58,11 +60,11 @@ python memory.py doctor
 python memory.py now
 ```
 
-`install` 只复制四个工具白名单文件（`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`），然后调用与 `init` 相同的脚手架。它保留目标项目已有的 `records/`、`tasks/` 和 `config.json`；已存在的自定义生成文件会保留并列入 `manual`；四个工具文件会被覆盖。升级旧项目之前，先备份对这些文件的定制。
+`install` 只复制五个工具白名单文件（`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`），然后调用与 `init` 相同的脚手架。它保留目标项目已有的 `records/`、`tasks/` 和 `config.json`；已存在的自定义生成文件会保留并列入 `manual`；五个工具文件会被覆盖。升级旧项目之前，先备份对这些文件的定制。
 
 如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，`install` 会拒绝覆盖并提示人工迁移。先备份，再决定迁移方式。
 
-> **`install` 不会修改目标项目根的 `.gitignore`。** kit 仓库里的规则只保护 kit 自身；到目标项目后，按 kit 根 `.gitignore` 为运行时数据（`records/`、`tasks/`、`events/`、`archive/`、`versions/`）、SQLite 索引和投影文件，以及 `.mcp.json`、`.claude/settings.local.json`、`.agent-memory/.kit-install.json` 补充忽略规则，提交前检查 `git status`。如果你想版本化自己的记忆，那是显式选择；工具不保证秘密不会被提交。
+> **`install` 不会修改目标项目根的 `.gitignore`。** kit 仓库里的规则只保护 kit 自身；到目标项目后，按 kit 根 `.gitignore` 为运行时数据（`records/`、`tasks/`、`events/`、`archive/`、`versions/`）、SQLite 索引和投影文件，以及各客户端本机配置、`.agent-memory/integrations/` snippets、`.agent-memory/.kit-install.json` 补充忽略规则，提交前检查 `git status`。如果你想版本化自己的记忆，那是显式选择；工具不保证秘密不会被提交。
 
 ## 写入第一条记忆
 
@@ -137,11 +139,11 @@ python memory.py --actor agent-b context "接手 auth-refactor"
 
 CLI 不需要额外配置。要让 agent 自动使用记忆，按宿主能力选择：
 
-- **MCP**：`init`/`install` 会尝试合并 `.mcp.json`；仍需要在客户端重启、批准/信任 server。详见 [MCP.md](MCP.md)。
-- **Hook**：`init`/`install` 会尝试合并 `.claude/settings.local.json` 的 `SessionStart` 钩子；仍需要项目被信任、钩子被允许。详见 [HOOKS.md](HOOKS.md)。
-- **入口文件**：`init` 生成的 `AGENTS.md`、`CLAUDE.md` 等只是提示文件；宿主是否读取、何时读取由宿主决定。
+- **MCP**：默认只接 `claude-code,generic`；其他客户端用 `--clients CSV` 或 `clients --client NAME --apply` 显式选择。路径/schema、manual 理由与官方链接见 [CLIENTS.md](CLIENTS.md)。
+- **Hook**：仅 `claude-code` 尝试合并 `.claude/settings.local.json` 的 `SessionStart`；当前 `kimi-code` 无已验证自动 hook。详见 [HOOKS.md](HOOKS.md)。
+- **规则 / Skill**：`AGENTS.md`、canonical Skill 和选中宿主的薄入口只是工作流提示；宿主是否发现、读取或调用由宿主决定。
 
-写配置文件不等于宿主已经加载。确认客户端支持、配置路径正确、项目被信任、服务/钩子被允许，并重启客户端。
+写配置文件不等于宿主已经加载。Codex 原生连接、15 工具发现和程序直接 `memory_now`，以及 Claude Pending approval 的记录见 [CLIENT-HOST-VALIDATION.md](CLIENT-HOST-VALIDATION.md)；模型自动选择与 A/B 模型接力仍未验证。按 [CLIENTS.md](CLIENTS.md) 的提示，在可丢弃项目先检查 `memory_now`/`memory_context` 真实 tool call，再做一次性 A/B 接力。
 
 ## 常见问题
 
@@ -151,7 +153,7 @@ CLI 不需要额外配置。要让 agent 自动使用记忆，按宿主能力选
 
 **`install` 报“未标记且非空”？** 目标 `.agent-memory/` 已有文件但没有本工具的 `.kit` 标记。先备份，再人工迁移；不要伪造标记。
 
-**`install` 报“工具白名单文件缺失”？** 运行 `install` 的 `.agent-memory/` 必须包含四个白名单文件；用完整的 kit 运行。
+**`install` 报“工具白名单文件缺失”？** 运行 `install` 的 `.agent-memory/` 必须包含五个白名单文件；用完整的 kit 运行。
 
 **`context` 被截断？** 这是设计行为。调大 `config.json` 的 `context_budget`，或缩小查询范围；不要把预算当成 token 精确值。
 

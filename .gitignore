@@ -50,6 +50,19 @@ htmlcov/
 .claude/settings.json
 .claude/settings.local.json
 
+# Project-scoped client adapters contain local executable/server paths.
+# Keep portable rules and SKILL.md files under these folders publishable.
+.codex/config.toml
+.cursor/mcp.json
+.gemini/settings.json
+.kimi-code/mcp.json
+.vscode/mcp.json
+.roo/mcp.json
+opencode.json
+opencode.jsonc
+.agent-memory/integrations/
+.agent-memory/.clients-install.json
+
 # OS/editor noise.
 .DS_Store
 Thumbs.db

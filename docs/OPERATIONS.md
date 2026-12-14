@@ -231,7 +231,7 @@ python .agent-memory/memory.py gc --apply --days 90
 ### 升级前
 
 1. 备份整个 `.agent-memory/`。
-2. 记录你对四个工具文件（`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`）、根启动器、入口文件、`.mcp.json` 和 `.claude/settings.local.json` 的本地定制。
+2. 记录你对五个工具文件（`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`）、根启动器、入口文件和选中客户端配置的本地定制。
 3. 在副本上先试装。
 
 ### 升级
@@ -241,15 +241,15 @@ cd project-memory-kit
 python memory.py install --target /path/to/existing-project
 ```
 
-`install` 只复制四个工具白名单文件，然后执行脚手架。如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，会拒绝覆盖并要求人工迁移。
+`install` 只复制五个工具白名单文件，然后执行脚手架。如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，会拒绝覆盖并要求人工迁移。
 
 边界：
 
 - `records/`、`tasks/`、`config.json` 保留；
 - 已存在的自定义生成文件（入口文件、协议文档、根启动器）保留并列入 `manual`；
 - 由上次安装管理且未改动的生成文件会更新；
-- 四个工具文件会被覆盖；
-- `.mcp.json` / `.claude/settings.local.json` 尝试合并，冲突列入 `manual`。
+- 五个工具文件会被覆盖；
+- 选中客户端的项目配置尝试合并，冲突或不能安全保留的 TOML/JSONC 列入 `manual`。
 
 装完：
 
@@ -311,7 +311,7 @@ Windows 上如果中文乱码：
 
 ### 安装到旧项目后记忆还在吗
 
-`install` 不覆盖 `records/`、`tasks/`、`config.json`；自定义生成文件会保留并列入 `manual`。但它会覆盖四个工具文件（`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`），未标记的非空 `.agent-memory/` 会被拒绝。升级前备份；装完 `verify`。如果你手工改过 `records/` 文件，`verify` 会报哈希不匹配。
+`install` 不覆盖 `records/`、`tasks/`、`config.json`；自定义生成文件会保留并列入 `manual`。但它会覆盖五个工具文件（`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`），未标记的非空 `.agent-memory/` 会被拒绝。升级前备份；装完 `verify`。如果你手工改过 `records/` 文件，`verify` 会报哈希不匹配。
 
 ### 误删了文件
 

@@ -74,14 +74,15 @@
 - 只有“持有未过期租约且 owner 是别人”才会拒绝领取；owner 没有租约不阻止接管。
 - 时钟偏差、复制目录、网络文件系统、手改 JSON 都可能破坏假设。
 - 文件锁只保护同一台机器上的协作写入，不防恶意进程。
+- MCP actor 是协作身份，不是认证。默认身份可能随重连/新进程变化；先 handoff/release。跨重启恢复同一 owner 时，为每个 agent 设置稳定且不同的 `AGENT_NAME`，并发 agent 不共享身份。
 
 应对：不要把租约用于真实业务数据、资金操作或多主机互斥；需要强一致时用数据库/事务。
 
 ## 10. MCP 不是 CLI 的全集
 
-MCP 有 14 个工具，包含记录级 `memory_update`，但**没有 `memory_history`，也没有 `gc`、`export`、`events`、`install`**。
+MCP 有 15 个工具，包含 `memory_task_release` 和记录级 `memory_update`，但**没有 `memory_history`，也没有 `gc`、`export`、`events`、`install`**。`memory_task_release` 的 `id` 必填，`state` 可选 `pending`/`active`/`done`/`cancelled`，默认 `pending`。
 
-应对：这些操作用 CLI。不要把 MCP 工具表写成比实现更多；`memory_task_update` 是任务更新，不是记录更新。
+应对：这些操作用 CLI。不要把 MCP 工具表写成比实现更多；`memory_task_update` 是任务更新，不是记录更新。`initialize.instructions` 只是工作流提示，不是宿主强制执行。
 
 ## 11. 归档保留内容，但文件会搬位置
 
@@ -93,11 +94,11 @@ MCP 有 14 个工具，包含记录级 `memory_update`，但**没有 `memory_his
 
 ## 12. 安装有覆盖边界
 
-- `install` 只复制四个工具白名单文件：`memory.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
+- `install` 只复制五个工具白名单文件：`memory.py`、`clients.py`、`mcp_server.py`、`hook.py`、`tests/test_memory.py`；文档、启动器和入口文件由脚手架生成。
 - 如果目标 `.agent-memory/` 非空且没有 `.kit` 标记，`install` 会拒绝覆盖，要求人工迁移。
 - `records/`、`tasks/`、`config.json` 保留；已存在的自定义生成文件保留并列入 `manual`；由上次安装管理且未改动的文件会更新。
-- 四个工具文件会被覆盖；不做三方合并，不保留旧工具文件副本。
-- `.mcp.json` / `.claude/settings.local.json` 会尝试合并；冲突项列入 `manual`。
+- 五个工具文件会被覆盖；不做三方合并，不保留旧工具文件副本。
+- 选中客户端的项目配置会尝试合并；冲突或不能安全保留的 TOML/JSONC 列入 `manual`，原文件保留。
 
 应对：升级前备份定制；在副本上试装；检查 `manual` 清单；装完跑 `verify`/`doctor`/测试。
 
@@ -108,7 +109,7 @@ MCP 有 14 个工具，包含记录级 `memory_update`，但**没有 `memory_his
 - 文件权限由操作系统决定；同用户进程能读文件就能读记忆。
 - `forget`/`gc` 不擦除字节；Git 历史、备份、同步盘可能长期保留。
 - 任务字段使用同一敏感策略，但没有 `--allow-sensitive` 覆盖开关；`ask` 命中必须脱敏。
-- `init`/`install` 生成的 `.mcp.json`、`.claude/settings.local.json` 和 `.agent-memory/.kit-install.json` 含本机绝对路径；不要提交。
+- `init`/`install` 生成的各客户端本机配置、`.agent-memory/integrations/` snippets 和 `.agent-memory/.kit-install.json` 含本机绝对路径；不要提交。
 
 应对：把记忆放在受控磁盘/账户；使用全盘加密、备份加密和访问控制；不要把秘密写进去。
 
@@ -149,6 +150,16 @@ MCP 有 14 个工具，包含记录级 `memory_update`，但**没有 `memory_his
 - 运行时只用 Python 3.10+ 标准库。
 
 应对：需要这些能力时，另建项目；不要为了一个演示引入新依赖。
+
+## 19. 客户端适配不等于宿主内兼容
+
+- 默认只生成 `claude-code,generic`；其他规则、Skill 薄入口和配置仅在选中时生成。
+- 官方 schema、配置文件存在、MCP 握手、原生配置/Skill 发现、宿主连接和模型工具调用是不同证据层级，不能互相推断。
+- Codex 已有原生连接、15 工具发现和程序直接 `memory_now` 记录，Claude 仍 Pending approval；模型自动选择与 A/B 模型接力仍未验证，见 [CLIENT-HOST-VALIDATION.md](CLIENT-HOST-VALIDATION.md)。
+- Cline/Windsurf/Trae 等 manual profile 只提供片段；旧 Kimi 要显式启动，OpenCode V1/V2 互斥，旧 VS Code schema 已弃用。
+- 适配器不写 home 配置，不修改 trust/自动批准；已有 TOML/JSONC 不能安全修改时保留原文件。
+
+应对：按 [CLIENTS.md](CLIENTS.md) 选择精确 profile，并在可丢弃项目用真实宿主先完成只读 tool call 门禁，再做一次性接力验收；不要宣称“主流客户端全面支持”。
 
 ## 示例声明
 

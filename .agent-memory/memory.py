@@ -2156,6 +2156,9 @@ class MemoryStore:
         config = self.config()
         now_md = self.home / "NOW.md"
         now_text = now_md.read_text(encoding="utf-8") if now_md.exists() else ""
+        clients = _clients()
+        profiles = clients.load_manifest(self.root).get("clients", {}).get("profiles")
+        entry_files = clients.rules(clients.select(profiles))
         return {
             "project_root": str(self.root),
             "memory_home": str(self.home),
@@ -2169,17 +2172,17 @@ class MemoryStore:
             "now_budget_chars": config.get("now_budget"),
             "context_budget_chars": config.get("context_budget"),
             "entry_files": [
-                name for name in ENTRY_FILES
+                name for name in entry_files
                 if (self.root / name).exists()
             ],
             "missing_entry_files": [
-                name for name in ENTRY_FILES
+                name for name in entry_files
                 if not (self.root / name).exists()
             ],
             # 七份入口文件各自被改过一点，是规则漂移的典型来源。
             # 这里只报告，不判错——定制是允许的，悄悄跑偏才是问题。
             "customised_entry_files": [
-                name for name, template in ENTRY_FILES.items()
+                name for name, template in entry_files.items()
                 if (self.root / name).exists()
                 and self._read_text(self.root / name).strip() != template.strip()
             ],
@@ -2261,107 +2264,27 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
-ENTRY_FILES: dict[str, str] = {
-    "AGENTS.md": """# 项目记忆协议（所有 agent 通用）
+def _clients():
+    # 根 launcher 通过 runpy 启动，不能依赖 cwd 或 import 搜索路径。
+    import importlib.util
 
-本项目使用 `.agent-memory/` 作为跨 agent 的共享记忆。开工先读，收工先写。
+    name = "_project_memory_clients"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("clients.py"))
+        module = importlib.util.module_from_spec(spec)
+        # 只读 clients 命令也会加载适配器，不能因此生成 __pycache__。
+        previous = sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode = True
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = previous
+        sys.modules[name] = module
+    return sys.modules[name]
 
-## 开工（每次会话，成本极低）
 
-```bash
-python .agent-memory/memory.py now                  # 默认 1400 字符的热卡片
-python .agent-memory/memory.py context "<任务描述>"   # 带预算的上下文
-```
-
-`context` 的顺序是「约束 → 进行中任务 → 最近交接 → 相关记忆」，
-有字符预算和候选条数限制；预算不足时可能省略或截断。不是 token 预算。
-
-## 铁律
-
-1. **记忆不是真相。** 当前代码、测试输出、用户最新指令的优先级永远高于记忆。
-   发现记忆与现实冲突：结论变了就用 `remember --supersedes <旧id>` 写新记录；
-   措辞或元数据用 `update <id>`；标题/正文改动前留快照，元数据仅审计，不提供回滚。
-2. **不要只把结论留在对话里。** 换一个 agent 就全丢了。用 `remember` 落盘：
-   `fact`（可核验事实）、`decision`（选型 + 理由）、`constraint`（不能违反的边界）、
-   `lesson`（踩坑经验）。
-3. **结束前必须交接。** 运行 `handoff`，写清摘要、已完成、**尝试过但失败**、
-   下一步、待决问题。`tried_failed` 是最有价值的字段——已完成的部分下一个
-   agent 看代码就知道，失败过的路径不看记录一定会重走。
-4. **不要手改** `NOW.md` / `MEMORY.md` / `BOARD.md` / `HANDOFF.md` / `CURRENT.json`，
-   它们由命令生成。
-5. **不要写入密钥、令牌或个人身份信息。**
-
-## 并行工作
-
-多个 agent 同时干活时，先领任务租约，避免重复劳动：
-
-```bash
-python .agent-memory/memory.py task-claim <id> --lease-minutes 30
-```
-
-完整协议见 `.agent-memory/PROTOCOL.md`，准入策略见 `.agent-memory/POLICY.md`。
-""",
-    # Claude Code 在存在 CLAUDE.md 时会静默忽略 AGENTS.md。
-    # 用 @AGENTS.md 导入把它显式拉进来，保证两边永远同源。
-    "CLAUDE.md": """# Claude Code 项目说明
-
-@AGENTS.md
-
-## Claude Code 专属补充
-
-- init/install 尝试合并项目 `.claude/settings.local.json` 的 SessionStart 钩子
-  与 `.mcp.json` 的 project-memory 服务；冲突见输出的 manual 清单。
-- 是否加载取决于宿主支持、信任、启用与重启，生成配置不等于已经加载。
-- 本地存储不等于离线模型：hook/MCP 返回内容可能进入远端模型上下文。
-- 完成前的交接不是可选项：换一个会话就没有上文了。
-""",
-    "GEMINI.md": """# Gemini CLI 项目说明
-
-跨 agent 共享记忆位于 `.agent-memory/`。开工前读 `.agent-memory/NOW.md`，
-需要更多上下文运行 `python .agent-memory/memory.py context "<任务>"`；
-收工前运行 `handoff`。规则见 `.agent-memory/PROTOCOL.md`。
-""",
-    ".cursor/rules/agent-memory.mdc": """---
-description: 项目共享记忆——开工前读取，收工前交接
-alwaysApply: true
----
-
-本项目使用 `.agent-memory/` 作为跨 agent 共享记忆。
-
-开工前运行 `python .agent-memory/memory.py now` 和
-`python .agent-memory/memory.py context "<任务描述>"`。
-收工前运行 `python .agent-memory/memory.py handoff ...`。
-完整规则见 `.agent-memory/PROTOCOL.md`。
-""",
-    ".trae/rules/agent-memory.md": """---
-description: 项目共享记忆——开工前读取，收工前交接
-alwaysApply: true
----
-
-本项目使用 `.agent-memory/` 作为跨 agent 共享记忆。
-
-开工前运行 `python .agent-memory/memory.py now`，再按需运行
-`python .agent-memory/memory.py context "<任务描述>"`。
-收工前运行 `python .agent-memory/memory.py handoff ...`。
-规则见 `.agent-memory/PROTOCOL.md`。
-""",
-    ".clinerules/agent-memory.md": """# 项目共享记忆
-
-本仓库的记忆层在 `.agent-memory/`，由多个 agent 共用。
-
-- 开工前：`python .agent-memory/memory.py now`，再按需 `context "<任务>"`
-- 收工前：`python .agent-memory/memory.py handoff --task <id> --summary "..."`
-- 规则与字段说明：`.agent-memory/PROTOCOL.md`
-""",
-    ".github/copilot-instructions.md": """# 项目共享记忆
-
-本仓库使用 `.agent-memory/` 作为跨 agent 共享记忆。开工前读
-`.agent-memory/NOW.md`，需要细节时运行
-`python .agent-memory/memory.py context "<任务描述>"`；收工前运行
-`python .agent-memory/memory.py handoff ...`。详见
-`.agent-memory/PROTOCOL.md`。
-""",
-}
+# 保留旧公开常量；生成策略和正文均来自单一注册表。
+ENTRY_FILES: dict[str, str] = _clients().rules(tuple(_clients().PROFILES))
 
 
 PROTOCOL_MD = """# 跨 Agent 项目记忆协议
@@ -2660,14 +2583,18 @@ install 只复制工具白名单，不带种子或来源记录。示例在 examp
 """
 
 
-INSTALL_FILES = ("memory.py", "mcp_server.py", "hook.py", "tests/test_memory.py")
+INSTALL_FILES = ("memory.py", "clients.py", "mcp_server.py", "hook.py", "tests/test_memory.py")
 
 
-def install(target: str | Path, actor: str = "installer") -> dict[str, Any]:
+def install(target: str | Path, actor: str = "installer",
+            clients: str | Sequence[str] | None = None) -> dict[str, Any]:
     """只复制工具白名单；未知非空目录拒绝覆盖，运行时数据永不复制。"""
     import shutil
 
-    target = _preflight_install(target)
+    selected = _clients().select(clients)
+    target = _preflight_install(target, clients=selected)
+    # 清单损坏或适配规划失败时必须在复制白名单前退出。
+    _clients().plan(target, selected, _clients().load_manifest(target))
     home = target / MEMORY_DIR_NAME
     if home.exists() and (not home.is_dir() or any(home.iterdir())):
         marker = home / ".kit"
@@ -2683,9 +2610,25 @@ def install(target: str | Path, actor: str = "installer") -> dict[str, Any]:
         destination = home / name
         if source.resolve() != destination.resolve():
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
+            # copy2 会原地截断多链接目标，连目标外的同一 inode 一起改写。
+            # 只对这种情况先写同目录临时文件再替换；常规复制和路径预检不变，
+            # 仍不承诺抵御检查与写入之间的并发路径替换（TOCTOU）。
+            if destination.is_file() and destination.stat().st_nlink > 1:
+                fd, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=str(destination.parent))
+                os.close(fd)
+                temporary = Path(temporary_name)
+                try:
+                    shutil.copy2(source, temporary)
+                    os.replace(temporary, destination)
+                finally:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            else:
+                shutil.copy2(source, destination)
         copied.append(str(destination.relative_to(target)).replace("\\", "/"))
-    report = scaffold(target, actor)
+    report = scaffold(target, actor, clients=selected)
     report.update(copied=copied, target=str(target))
     return report
 
@@ -2722,17 +2665,19 @@ exit /b %errorlevel%
 '''
 
 
-def _install_templates() -> dict[str, str]:
+def _install_templates(clients: str | Sequence[str] | None = None) -> dict[str, str]:
     return {
         f"{MEMORY_DIR_NAME}/PROTOCOL.md": PROTOCOL_MD,
         f"{MEMORY_DIR_NAME}/POLICY.md": POLICY_MD,
         f"{MEMORY_DIR_NAME}/README.md": README_MD,
         "memory.py": LAUNCHER_PY, "agent-memory": LAUNCHER_SH, "agent-memory.cmd": LAUNCHER_CMD,
-        **ENTRY_FILES,
+        **_clients().templates(_clients().select(clients)),
     }
 
 
-def _preflight_install(project_root: str | Path) -> Path:
+def _preflight_install(project_root: str | Path, *,
+                       clients: str | Sequence[str] | None = None,
+                       adapters_only: bool = False) -> Path:
     """写入前检查完整目标集；不跟随链接，不承诺抵御并发路径替换。"""
     root = Path(project_root)
     if not root.is_absolute():
@@ -2760,14 +2705,18 @@ def _preflight_install(project_root: str | Path) -> Path:
             raise ValueError(f"manual: 项目目录必须已存在：{root}")
         root = root.resolve()
         home = root / MEMORY_DIR_NAME
-        relatives = [*_install_templates(), ".mcp.json", ".claude/settings.local.json",
-                     ".claude/settings.json"]
-        relatives.extend(f"{MEMORY_DIR_NAME}/{name}" for name in (
-            *INSTALL_FILES, ".kit", ".kit-install.json", "config.json", ".lock",
-            "records", "tasks", "events", "archive", "versions", "index.sqlite3",
-            "index.sqlite3-journal", "index.sqlite3-wal", "index.sqlite3-shm",
-            "NOW.md", "MEMORY.md", "BOARD.md", "HANDOFF.md", "CURRENT.json",
-        ))
+        selected = _clients().select(clients)
+        relatives = [*_clients().paths(selected), f"{MEMORY_DIR_NAME}/.kit",
+                     f"{MEMORY_DIR_NAME}/.kit-install.json",
+                     *(f"{MEMORY_DIR_NAME}/{name}" for name in INSTALL_FILES)]
+        if not adapters_only:
+            relatives.extend(_install_templates(selected))
+            relatives.extend(f"{MEMORY_DIR_NAME}/{name}" for name in (
+                *INSTALL_FILES, "config.json", ".lock",
+                "records", "tasks", "events", "archive", "versions", "index.sqlite3",
+                "index.sqlite3-journal", "index.sqlite3-wal", "index.sqlite3-shm",
+                "NOW.md", "MEMORY.md", "BOARD.md", "HANDOFF.md", "CURRENT.json",
+            ))
         for relative in relatives:
             path = root
             for part in Path(relative).parts:
@@ -2775,7 +2724,7 @@ def _preflight_install(project_root: str | Path) -> Path:
                 check(path, root)
         # reindex 可能修复已有记录、事件尾行并刷新投影；先检查整个记忆树，
         # 每个目录检查通过后才枚举，不能用 rglob 穿过 Windows junction。
-        pending = [home]
+        pending = [] if adapters_only else [home]
         while pending:
             path = pending.pop()
             info = check(path, root)
@@ -2786,89 +2735,55 @@ def _preflight_install(project_root: str | Path) -> Path:
     return root
 
 
-def _merge_wiring(root: Path, manifest: dict[str, Any], manual: list[str]) -> dict[str, Any]:
-    """只合并本工具的 MCP 项和 SessionStart 项；其他 JSON 内容原样保留。"""
-    import shlex
-    import subprocess
-
-    python = str(Path(sys.executable).resolve())
-    mcp = {"command": python,
-           "args": [str(root / MEMORY_DIR_NAME / "mcp_server.py")],
-           "env": {"PYTHONIOENCODING": "utf-8"}}
-    argv = [python, str(root / MEMORY_DIR_NAME / "hook.py")]
-    command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
-    hook = {"type": "command", "command": command, "timeout": 20}
-    previous = manifest.get("wiring", {})
-    wired: dict[str, Any] = {}
-
-    for relative, desired in ((".mcp.json", mcp), (".claude/settings.local.json", hook)):
-        path = root / relative
-        try:
-            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-            if not isinstance(data, dict):
-                raise ValueError("JSON root must be an object")
-            before = _serialise(data)
-            if relative == ".mcp.json":
-                servers = data.setdefault("mcpServers", {})
-                if not isinstance(servers, dict):
-                    raise ValueError("mcpServers must be an object")
-                current = servers.get("project-memory")
-                if current is not None and current not in (desired, previous.get(relative)):
-                    raise ValueError("project-memory service already exists")
-                servers["project-memory"] = desired
-            else:
-                # 不重复接线已有共享项目配置中的记忆钩子。
-                shared = root / ".claude/settings.json"
-                if shared.exists():
-                    shared_data = json.loads(shared.read_text(encoding="utf-8"))
-                    if "hook.py" in _serialise(shared_data.get("hooks", {})):
-                        raise ValueError("shared settings already contains hook.py; review manually")
-                hooks = data.setdefault("hooks", {})
-                if not isinstance(hooks, dict):
-                    raise ValueError("hooks must be an object")
-                entries = hooks.setdefault("SessionStart", [])
-                if not isinstance(entries, list):
-                    raise ValueError("SessionStart must be a list")
-                found = False
-                for entry in entries:
-                    if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
-                        raise ValueError("invalid SessionStart entry")
-                    for index, item in enumerate(entry.get("hooks", [])):
-                        if item == desired or (previous.get(relative) is not None and item == previous[relative]):
-                            entry["hooks"][index] = desired
-                            found = True
-                        elif isinstance(item, dict) and "hook.py" in str(item.get("command", "")):
-                            raise ValueError("hook.py command conflicts; review manually")
-                if not found:
-                    entries.append({"hooks": [desired]})
-            if _serialise(data) != before or not path.exists():
-                atomic_write(path, _json(data) + "\n")
-            wired[relative] = desired
-        except (OSError, ValueError, TypeError, AttributeError) as error:
-            manual.append(f"{relative}: manual ({error})")
-    return wired
+def configure_clients(project_root: str | Path, client: str, *,
+                      apply: bool = False, check: bool = False) -> dict[str, Any]:
+    """配置层预览/检查不创建 MemoryStore，apply 也不改记录或索引。"""
+    selected = _clients().select(client)
+    root = _preflight_install(project_root, clients=selected, adapters_only=True)
+    marker = root / MEMORY_DIR_NAME / ".kit"
+    installed = marker.is_file() and marker.read_text(encoding="utf-8").strip() == f"{KIT_MARKER} {KIT_VERSION}"
+    if apply and (not installed or not (root / MEMORY_DIR_NAME / "mcp_server.py").is_file()):
+        raise ValueError("manual: clients --apply 要求项目已安装 kit；请先 init/install")
+    planned = _clients().plan(root, selected, _clients().load_manifest(root))
+    report = planned["report"]
+    report.update(project_root=str(root), installed_kit=installed,
+                  mode="apply" if apply else "check" if check else "preview")
+    if not installed:
+        report["configuration_ok"] = False
+        report["manual"].append("项目未安装 kit；预览不创建记忆库，请先 init/install")
+    if apply:
+        for relative, text in planned["writes"].items():
+            atomic_write(root / relative, text)
+        manifest_path = root / MEMORY_DIR_NAME / ".kit-install.json"
+        text = _json(planned["manifest"]) + "\n"
+        if not manifest_path.exists() or manifest_path.read_bytes() != text.encode("utf-8"):
+            atomic_write(manifest_path, text)
+        report["configuration_ok"] = not report["manual"]
+    else:
+        # 只读预览包含将要生成的内容；check 不把计划当成已存在的配置。
+        report["planned_files"] = planned["writes"]
+    return report
 
 
-def scaffold(project_root: Path, actor: str) -> dict[str, Any]:
+def scaffold(project_root: Path, actor: str,
+             clients: str | Sequence[str] | None = None) -> dict[str, Any]:
     """生成本地安装；保留记录/任务/配置/自定义文档，冲突明确报告 manual。"""
-    project_root = _preflight_install(project_root)
+    selected = _clients().select(clients)
+    project_root = _preflight_install(project_root, clients=selected)
     home = project_root / MEMORY_DIR_NAME
-    home.mkdir(parents=True, exist_ok=True)
     manifest_path = home / ".kit-install.json"
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
-        if not isinstance(manifest, dict):
-            raise ValueError("安装清单必须是 JSON object")
-    except (OSError, ValueError) as error:
-        raise ValueError(f"manual: 无法读取本地安装清单：{error}") from error
-    managed = manifest.get("managed", {})
-    if not isinstance(managed, dict):
-        raise ValueError("manual: managed 安装清单损坏")
+    manifest = _clients().load_manifest(project_root)
+    planned = _clients().plan(project_root, selected, manifest)
+    manifest = planned["manifest"]
+    managed = manifest.setdefault("managed", {})
     created: list[str] = []
     skipped: list[str] = []
     manual: list[str] = []
-    templates = _install_templates()
-    for relative, text in templates.items():
+    # 客户端文件由同一规划器负责，其他工具模板沿用已有管理哈希。
+    adapter_paths = set(_clients().templates(selected))
+    for relative, text in _install_templates(selected).items():
+        if relative in adapter_paths:
+            continue
         path = project_root / relative
         desired_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         try:
@@ -2893,6 +2808,11 @@ def scaffold(project_root: Path, actor: str) -> dict[str, Any]:
             skipped.append(relative)
             manual.append(f"{relative}: manual ({type(error).__name__})")
 
+    for item in planned["report"]["files"]:
+        (created if item["state"] == "create" else skipped).append(item["path"])
+    for relative, text in planned["writes"].items():
+        atomic_write(project_root / relative, text)
+    manual.extend(planned["report"]["manual"])
     atomic_write(home / ".kit", f"{KIT_MARKER} {KIT_VERSION}\n")
     if not (home / "config.json").exists():
         atomic_write(home / "config.json", _json({
@@ -2900,14 +2820,13 @@ def scaffold(project_root: Path, actor: str) -> dict[str, Any]:
             "now_budget": DEFAULT_NOW_BUDGET, "archive_after_days": 90,
             "sensitive_policy": DEFAULT_SENSITIVE_POLICY, "agents": {},
         }) + "\n")
-    wiring = _merge_wiring(project_root, manifest, manual)
-    atomic_write(manifest_path, _json({"managed": managed, "wiring": wiring}) + "\n")
+    atomic_write(manifest_path, _json(manifest) + "\n")
     store = MemoryStore(project_root)
     store.reindex()
     return {
+        **planned["report"], "configuration_ok": not manual,
         "memory_home": str(home), "created": created, "skipped_existing": skipped,
-        "manual": manual, "wiring": list(wiring),
-        "host_activation": "配置已生成；加载需宿主支持、信任、启用，可能需要重启",
+        "manual": manual,
         "next": ['python memory.py now', 'python memory.py doctor'],
     }
 
@@ -2931,9 +2850,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="谁在调用；每次写入都会记录在案")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("init", help="生成配置和各家 agent 的入口文件")
+    init_cmd = sub.add_parser("init", help="生成配置和选定客户端入口文件")
+    init_cmd.add_argument("--clients", default=None, help="逗号分隔的 profile；缺省 claude-code，始终生成标准技能与 AGENTS")
     install_cmd = sub.add_parser("install", help="把这套记忆安装到另一个项目")
     install_cmd.add_argument("--target", required=True, help="目标项目根目录")
+    install_cmd.add_argument("--clients", default=None, help="逗号分隔的 profile；缺省 claude-code")
+    clients_cmd = sub.add_parser("clients", help="列出客户端；预览/检查/应用选定项目配置（不验证宿主加载）")
+    clients_cmd.add_argument("--client", choices=tuple(_clients().PROFILES), help="仅操作所选 profile 与通用入口")
+    client_mode = clients_cmd.add_mutually_exclusive_group()
+    client_mode.add_argument("--apply", action="store_true", help="应用已安装项目的适配；不改记忆库")
+    client_mode.add_argument("--check", action="store_true", help="只读检查项目配置，不能证明 host loaded")
     sub.add_parser("doctor", help="环境与接线检查")
     sub.add_parser("verify", help="完整性检查")
     sub.add_parser("index", help="从 records/ 重建索引和投影")
@@ -3128,14 +3054,24 @@ def _print_records(records: Sequence[MemoryRecord]) -> None:
 
 def run(args: argparse.Namespace) -> int:
     actor = args.actor.strip() or "unknown-agent"
+    if args.command == "clients":
+        if args.client is None:
+            if args.apply or args.check:
+                raise ValueError("--apply/--check 要求 --client")
+            report = _clients().catalog()
+        else:
+            root = args.project_root or Path(__file__).resolve().parent.parent
+            report = configure_clients(root, args.client, apply=args.apply, check=args.check)
+        print(_json(report))
+        return 0
     if args.command == "init":
         default_root = Path(__file__).resolve().parent.parent
         root = Path(args.project_root) if args.project_root else default_root
-        report = scaffold(root, actor) if root == default_root else install(root, actor)
+        report = scaffold(root, actor, args.clients) if root == default_root else install(root, actor, args.clients)
         print(_json(report))
         return 0
     if args.command == "install":
-        print(_json(install(args.target, actor)))
+        print(_json(install(args.target, actor, args.clients)))
         return 0
     store = MemoryStore(args.project_root)
 

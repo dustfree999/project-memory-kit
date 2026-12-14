@@ -90,14 +90,16 @@ class InstallPathTests(unittest.TestCase):
 
     def assert_rejected_without_writes(self, target):
         before = self.snapshot()
+        # 入口现在按 profile 选择；本套路径用例显式选择所有非互斥 profile。
+        selected = ",".join(name for name in memory._clients().PROFILES if name != "opencode-v1")
         for entry in ("install", "scaffold", "init-cli", "install-cli"):
             with self.subTest(entry=entry):
                 if entry in ("install", "scaffold"):
                     with self.assertRaisesRegex(ValueError, "manual"):
-                        getattr(memory, entry)(target, "fixture-installer")
+                        getattr(memory, entry)(target, "fixture-installer", clients=selected)
                 else:
-                    args = (["--project-root", str(target), "init"] if entry == "init-cli"
-                            else ["install", "--target", str(target)])
+                    args = (["--project-root", str(target), "init", "--clients", selected] if entry == "init-cli"
+                            else ["install", "--target", str(target), "--clients", selected])
                     errors = io.StringIO()
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                         self.assertEqual(memory.main(args), 2)
@@ -115,7 +117,7 @@ class InstallPathTests(unittest.TestCase):
         self.assert_rejected_without_writes(target)
 
     def client_redirects(self, kind):
-        for relative in (".claude", ".cursor", ".cursor/rules", ".trae/rules", ".clinerules", ".github"):
+        for relative in (".claude", ".cursor", ".cursor/rules", ".agent-memory/integrations", ".clinerules", ".github"):
             with self.subTest(path=relative):
                 target, outside = self.fixture()
                 self.directory_redirect(target / relative, outside, kind)
@@ -228,12 +230,36 @@ class InstallPathTests(unittest.TestCase):
         target, _ = self.fixture(marked=False)
         report = memory.install(target)
         self.assertEqual(report["manual"], [])
-        self.assertEqual(len(report["copied"]), 4)
+        self.assertEqual(len(report["copied"]), len(memory.INSTALL_FILES))
         store = memory.MemoryStore(target)
         record = store.remember(kind="fact", title="FICTIONAL", body="preserve", agent="fixture")
         self.assertEqual(memory.scaffold(target, "fixture")["manual"], [])
         self.assertEqual(memory.install(target)["manual"], [])
         self.assertEqual(store.get(record.id).body, "preserve")
+
+    def test_reinstall_detaches_hardlinked_tools_from_external_files(self):
+        for name in memory.INSTALL_FILES:
+            with self.subTest(path=name):
+                target, outside = self.fixture()
+                memory.install(target)
+                destination = target / ".agent-memory" / name
+                sentinel = outside / "hardlink-sentinel"
+                original = f"FICTIONAL external sentinel for {name}\n".encode("utf-8")
+                sentinel.write_bytes(original)
+                destination.unlink()
+                try:
+                    os.link(sentinel, destination)
+                except OSError as error:
+                    if error.errno in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP):
+                        self.skipTest(f"Filesystem hard link capability unavailable: {error}")
+                    raise
+                self.assertTrue(os.path.samefile(sentinel, destination))
+
+                memory.install(target)
+
+                self.assertEqual(sentinel.read_bytes(), original)
+                self.assertEqual(destination.read_bytes(), (Path(memory.__file__).parent / name).read_bytes())
+                self.assertFalse(os.path.samefile(sentinel, destination))
 
     def test_missing_project_root_is_not_created(self):
         self.assert_rejected_without_writes(self.workspace / "nonexistent")
