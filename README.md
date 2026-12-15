@@ -14,6 +14,19 @@
 >
 > 运行时记忆、本机 `config.json`、各客户端 MCP/Hook 配置、`.agent-memory/integrations/`、`.agent-memory/.kit-install.json` 和投影文件不提交，因此 clone 不会带上作者的本机绝对路径。这些内容由 `init` 在本机生成；生成配置后，还需要在客户端显式授权/启用 MCP 或钩子，写文件本身不等于宿主已加载。
 
+## 让 Agent 一键安装
+
+在目标项目中打开你的编程 Agent，复制下面这段话发送给它。Agent 会读取安装指南，选择当前客户端的配置，并运行项目级安装与检查。
+
+```text
+请阅读并执行下面的安装指南，把 Project Memory Kit 安装到当前项目。
+根据你当前使用的 Agent 客户端选择配置，合并项目已有规则，
+完成后运行安装检查，汇报结果和需要在客户端完成的接入步骤。
+https://raw.githubusercontent.com/dustfree999/project-memory-kit/main/docs/INSTALL_AGENT.md
+```
+
+需要能联网读取指南和执行本地命令的 Agent，以及 Python 3.10+。指南通过仓库现有的 `install --target ... --clients ...` 安装器接入项目，MCP 授权和加载按客户端要求完成。[查看 Agent 安装指南](docs/INSTALL_AGENT.md)
+
 ## 它解决什么问题
 
 换一个会话、换一个模型、换一个 agent，上下文就丢了。这个工具把“下一个 agent 不知道就会做错”的东西落盘：

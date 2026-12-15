@@ -14,6 +14,19 @@ Agents share Markdown records in your project directory through the CLI, MCP, or
 >
 > Runtime memory, local `config.json`, client MCP/hook configs, `.agent-memory/integrations/`, `.agent-memory/.kit-install.json`, and projections are not committed, so a clone does not carry the author's absolute paths. `init` creates them locally; after that, MCP or hooks still need explicit client approval/enabling. Writing a config file does not mean the host has loaded it.
 
+## Install with your agent
+
+Open your coding agent in the target project and send it the prompt below. The agent reads the guide, selects its client profile, installs the kit into the project, and checks the result.
+
+```text
+Read and follow this installation guide to install Project Memory Kit into the current project.
+Select the profile for your current agent client and merge the existing project instructions.
+Run the installation checks, then report the results and any remaining client setup steps.
+https://raw.githubusercontent.com/dustfree999/project-memory-kit/main/docs/INSTALL_AGENT.md
+```
+
+Your agent needs network access and local command execution, with Python 3.10+. The guide uses the existing `install --target ... --clients ...` installer. Complete MCP approval and loading through the client's controls. [Read the agent installation guide](docs/INSTALL_AGENT.md)
+
 ## What it solves
 
 A new session, model, or agent starts without the context the previous one had. This kit persists the things the next agent would otherwise get wrong:

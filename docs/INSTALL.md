@@ -2,6 +2,8 @@
 
 本文覆盖在 kit 仓库试用、安装到已有项目和升级旧项目。客户端路径与支持层级见 [CLIENTS.md](CLIENTS.md)。
 
+让编程 Agent 执行安装时，可复制 README 中的「让 Agent 一键安装」提示。完整流程见 [Agent 安装指南](INSTALL_AGENT.md)。
+
 ## 前置条件
 
 - Python 3.10 或更新版本，无第三方运行时依赖。
