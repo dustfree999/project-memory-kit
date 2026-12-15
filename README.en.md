@@ -1,14 +1,16 @@
-# project-memory-kit
+# project-memory-kit · Local project memory and handoffs for AI coding agents
 
-A local, file-based memory layer shared by multiple AI coding agents. Records live in Markdown; SQLite is only a rebuildable index. Read and write through the CLI, MCP, or a session hook. Python standard library only (3.10+).
+[简体中文（主文档）](README.md) · **English**
+
+Switching from Claude Code to Codex halfway through debugging? Save what you verified, what failed, and what to try next. A new session can pick up the handoff, or you can pause memory access for a specific agent in the local dashboard to start without project memory.
+
+Agents share Markdown records in your project directory through the CLI, MCP, or a session hook. SQLite holds a rebuildable index. The kit uses only the Python 3.10+ standard library. [Client setup and support levels (in Chinese)](docs/CLIENTS.md)
 
 > Status: v0.1.0 source (including client adapters and canonical Skill entries) is public on GitHub `main`, with no tag or package yet. Interfaces, file layout, and defaults may still change.
 >
 > This repository ships no real memory. Business tasks, file names, decisions, and port examples in the README, docs, `examples/`, and demo are fictional. Do not treat them as facts about any real project or person. The separate [local validation report](docs/VALIDATION.md) records actual test results and unverified boundaries.
 >
 > Runtime memory, local `config.json`, client MCP/hook configs, `.agent-memory/integrations/`, `.agent-memory/.kit-install.json`, and projections are not committed, so a clone does not carry the author's absolute paths. `init` creates them locally; after that, MCP or hooks still need explicit client approval/enabling. Writing a config file does not mean the host has loaded it.
-
-The Chinese [README.md](README.md) is the primary document. This English README covers the same setup, boundaries, and limitations.
 
 ## What it solves
 

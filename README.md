@@ -1,6 +1,10 @@
-# project-memory-kit
+# project-memory-kit · AI 编程助手的本地项目记忆与任务交接
 
-给多个 AI coding agent 共用的一套本地项目记忆。记录写在 Markdown，SQLite 只做可重建索引；通过 CLI、MCP 或会话钩子读写。只用 Python 标准库（3.10+）。
+**简体中文** · [English — Project memory for AI coding agents](README.en.md)
+
+在 Claude Code 里排查问题，想换 Codex 接着做？把已经验证的结论、试过但失败的方案和下一步写进项目记忆，新会话就能从交接记录继续。想让某个 Agent 跳过本项目的记忆，可以在新建会话前，先在本地控制台暂停它的记忆读写。
+
+多个 Agent 通过 CLI、MCP 或会话钩子共享项目目录里的 Markdown 记录。SQLite 只存放可重建的索引。运行只需 Python 3.10+ 标准库。[查看客户端配置与支持范围](docs/CLIENTS.md)
 
 > 状态：v0.1.0 源码（含本轮客户端适配与标准 Skill 入口）已公开于 GitHub `main` 分支，但尚无 tag 或 package。接口、文件布局和默认值仍可能变化。
 >
