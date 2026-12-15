@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dustfree999.github.io/project-memory-kit/sitemap.xml

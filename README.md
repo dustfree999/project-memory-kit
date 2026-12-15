@@ -2,6 +2,8 @@
 
 **简体中文** · [English — Project memory for AI coding agents](README.en.md)
 
+[**打开在线演示 · 中文 / English**](https://dustfree999.github.io/project-memory-kit/)
+
 在 Claude Code 里排查问题，想换 Codex 接着做？把已经验证的结论、试过但失败的方案和下一步写进项目记忆，新会话就能从交接记录继续。想让某个 Agent 跳过本项目的记忆，可以在新建会话前，先在本地控制台暂停它的记忆读写。
 
 多个 Agent 通过 CLI、MCP 或会话钩子共享项目目录里的 Markdown 记录。SQLite 只存放可重建的索引。运行只需 Python 3.10+ 标准库。[查看客户端配置与支持范围](docs/CLIENTS.md)
@@ -25,6 +27,18 @@
 它刻意保持小：一个 Python CLI、一个 MCP server、一个可选的会话钩子，以及一个仅供本机访问的 HTML 控制台；没有托管服务、API key 或第三方运行时依赖。
 
 运行 `python memory.py dashboard` 可查看项目记忆、任务和写入事件，并管理项目总开关与单个 Agent 的记忆权限。控制台只监听 `127.0.0.1`，每次启动生成独立随机令牌。
+
+面板右上角可切换青枝、夜航、暖纸、石墨和琥珀终端五种风格；浏览器会记住当前选择。
+
+## 控制台截图
+
+以下图片使用虚构测试项目生成，不包含真实项目记忆。
+
+| 记忆地图 | Agent 管理 | 琥珀终端 |
+|---|---|---|
+| [![记忆地图](site/assets/screenshots/memory-map.png)](site/assets/screenshots/memory-map.png) | [![Agent 管理](site/assets/screenshots/agent-management.png)](site/assets/screenshots/agent-management.png) | [![琥珀终端主题](site/assets/screenshots/amber-terminal.png)](site/assets/screenshots/amber-terminal.png) |
+
+静态产品介绍页：[中文首页](https://dustfree999.github.io/project-memory-kit/) · [English page](https://dustfree999.github.io/project-memory-kit/index.en.html)
 
 在桌面客户端新建对话前，先在「Agent 管理」暂停对应身份，对话结束后再恢复。期间该身份的所有窗口都会暂停后续记忆读写。命令行启动独立窗口时，可复制「仅这次启动不带记忆」生成的命令。`PROJECT_MEMORY_MODE=off` 对收到该环境变量的 CLI、MCP 和项目 Hook 生效。已注入的内容、宿主自带记忆和直接文件访问由客户端管理。
 

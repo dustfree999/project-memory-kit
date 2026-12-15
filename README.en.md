@@ -2,6 +2,8 @@
 
 [简体中文（主文档）](README.md) · **English**
 
+[**Open the live demo · 中文 / English**](https://dustfree999.github.io/project-memory-kit/index.en.html)
+
 Switching from Claude Code to Codex halfway through debugging? Save what you verified, what failed, and what to try next. A new session can pick up the handoff, or you can pause memory access for a specific agent in the local dashboard to start without project memory.
 
 Agents share Markdown records in your project directory through the CLI, MCP, or a session hook. SQLite holds a rebuildable index. The kit uses only the Python 3.10+ standard library. [Client setup and support levels (in Chinese)](docs/CLIENTS.md)
@@ -25,6 +27,18 @@ A new session, model, or agent starts without the context the previous one had. 
 The kit stays small: a Python CLI, one MCP server, an optional session hook, and a loopback-only HTML console. No hosted service, API key, or third-party runtime dependency.
 
 Run `python memory.py dashboard` to view project memory, tasks, and write events, and to manage project-wide or per-agent access. The console binds only to `127.0.0.1` and generates a random token for each launch.
+
+Choose Sage, Night Voyage, Warm Paper, Graphite, or Amber Terminal in the dashboard. Your browser remembers the selected theme.
+
+## Dashboard screenshots
+
+These screenshots use a fictional test project and contain no real project memory.
+
+| Memory map | Agent management | Amber Terminal |
+|---|---|---|
+| [![Memory map](site/assets/screenshots/memory-map.png)](site/assets/screenshots/memory-map.png) | [![Agent management](site/assets/screenshots/agent-management.png)](site/assets/screenshots/agent-management.png) | [![Amber Terminal theme](site/assets/screenshots/amber-terminal.png)](site/assets/screenshots/amber-terminal.png) |
+
+Static product introduction: [中文首页](https://dustfree999.github.io/project-memory-kit/) · [English page](https://dustfree999.github.io/project-memory-kit/index.en.html)
 
 For a desktop client, pause its identity in Agent Management before opening a new conversation. Resume access when you finish. The pause covers subsequent reads and writes from all windows using that identity. For an independent terminal window, copy the one-time launch command. `PROJECT_MEMORY_MODE=off` applies to the kit's CLI, MCP server, and project hook when they receive the variable. The host manages previously injected context, native memory, and direct file access.
 

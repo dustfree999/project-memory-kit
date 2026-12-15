@@ -25,6 +25,8 @@ const taskLabels = {
   done: "已完成",
   cancelled: "已取消",
 };
+const themes = new Set(["sage", "night", "paper", "graphite", "terminal"]);
+const themeStorageKey = "project-memory-dashboard-theme";
 const state = {
   data: null,
   selectedRecord: "",
@@ -34,6 +36,25 @@ const state = {
 };
 const element = (id) => document.getElementById(id);
 const text = (value) => String(value ?? "");
+
+function setTheme(theme, persist = false) {
+  const selected = themes.has(theme) ? theme : "sage";
+  document.documentElement.dataset.theme = selected;
+  element("theme-select").value = selected;
+  if (persist) {
+    try {
+      localStorage.setItem(themeStorageKey, selected);
+    } catch {
+      showToast("主题已切换，但浏览器没有保存偏好");
+    }
+  }
+}
+
+try {
+  setTheme(localStorage.getItem(themeStorageKey));
+} catch {
+  setTheme("sage");
+}
 
 function showToast(message) {
   const toast = element("toast");
@@ -480,6 +501,9 @@ element("tab-agents").addEventListener("click", () => {
 
 element("refresh").addEventListener("click", refresh);
 element("reconnect").addEventListener("click", () => location.reload());
+element("theme-select").addEventListener("change", (event) => {
+  setTheme(event.currentTarget.value, true);
+});
 element("record-search").addEventListener("input", renderRecords);
 element("record-kind").addEventListener("change", renderRecords);
 

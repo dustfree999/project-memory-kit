@@ -22,6 +22,8 @@ LOCAL_CLIENT_CONFIGS = {
     ".vscode/mcp.json", ".roo/mcp.json", "opencode.json", "opencode.jsonc",
     ".agent-memory/.clients-install.json",
 }
+PUBLIC_SITE_BINARY_PREFIXES = ("site/assets/screenshots/",)
+PUBLIC_SITE_BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 PRIVATE_PATH = re.compile(
     r"(?<![\w])(?:[A-Za-z]:[\\/](?![@\[\](){}?*+])[^\s\"'<>]+|/(?:Users|home)/[^\s/\"'<>]+)"
 )
@@ -49,6 +51,7 @@ def candidates(root: Path) -> list[str]:
 def inspect_file(relative: str, content: bytes) -> list[str]:
     """Return labels only; do not print potentially private matched text."""
     path = Path(relative)
+    normalised = relative.replace("\\", "/")
     parts = path.parts
     errors: list[str] = []
     if ".agent-memory" in parts:
@@ -63,10 +66,14 @@ def inspect_file(relative: str, content: bytes) -> list[str]:
         errors.append("local configuration may contain private paths or credentials")
     if path.suffix.lower() in {".sqlite", ".sqlite3", ".db", ".pyc"} or ".sqlite3-" in path.name or content.startswith(b"SQLite format 3\0"):
         errors.append("database/compiled runtime file")
+    if path.suffix.lower() in PUBLIC_SITE_BINARY_SUFFIXES and any(
+        normalised.startswith(prefix) for prefix in PUBLIC_SITE_BINARY_PREFIXES
+    ):
+        return errors
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError:
-        # No binary files are needed by this source-only distribution.
+        # Binary files are allowed only for the static site's reviewed screenshots.
         return errors + ["unexpected binary/non-UTF-8 release content"]
     fixture = (
         (parts[:1] == ("examples",) or parts[:3] == (".agent-memory", "tests", "fixtures"))

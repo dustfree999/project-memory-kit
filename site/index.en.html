@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#f2f2e9" />
+    <meta
+      name="description"
+      content="Project Memory Kit gives AI coding agents local project memory, session handoffs, per-agent access controls, and five dashboard themes."
+    />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Project Memory Kit | Project memory and handoffs for AI coding agents" />
+    <meta
+      property="og:description"
+      content="Keep project facts, failed attempts, and next steps on disk so a new AI coding session can pick up the work."
+    />
+    <meta
+      property="og:image"
+      content="https://dustfree999.github.io/project-memory-kit/assets/screenshots/memory-map.png"
+    />
+    <meta property="og:url" content="https://dustfree999.github.io/project-memory-kit/index.en.html" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://dustfree999.github.io/project-memory-kit/index.en.html" />
+    <link rel="alternate" hreflang="zh-CN" href="https://dustfree999.github.io/project-memory-kit/" />
+    <link rel="alternate" hreflang="en" href="https://dustfree999.github.io/project-memory-kit/index.en.html" />
+    <link rel="alternate" hreflang="x-default" href="https://dustfree999.github.io/project-memory-kit/" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="assets/site.css" />
+    <title>Project Memory Kit | Local project memory for AI coding agents</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Project Memory Kit",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows, macOS, Linux",
+        "description": "Local-first project memory and session handoffs for AI coding agents.",
+        "url": "https://dustfree999.github.io/project-memory-kit/index.en.html",
+        "codeRepository": "https://github.com/dustfree999/project-memory-kit",
+        "programmingLanguage": "Python"
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <header class="site-header">
+      <div class="wrap nav-wrap">
+        <a class="brand" href="#top" aria-label="Project Memory Kit home">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="9" cy="20" r="5" />
+            <circle cx="30" cy="9" r="5" />
+            <circle cx="30" cy="31" r="5" />
+            <path d="m14 18 11-7M14 22l11 7" />
+          </svg>
+          <span>project-memory-kit</span>
+        </a>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a href="#workflow">Work handoffs</a>
+          <a href="#access">Agent access</a>
+          <a href="#themes">Dashboard themes</a>
+          <a href="#start">Quickstart</a>
+        </nav>
+        <div class="nav-actions">
+          <a class="language-link" href="index.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+          <a class="button button-small button-dark" href="https://github.com/dustfree999/project-memory-kit">
+            View source
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="status-dot"></span>Local project memory · Python 3.10+</p>
+            <h1 id="hero-title">Project memory for AI coding agents</h1>
+            <p class="hero-lead">
+              Keep project facts, decisions, failed attempts, and next steps on disk. A new session or agent can pick up the handoff when needed.
+            </p>
+            <div class="hero-actions">
+              <a class="button button-lime" href="#start">Read the quickstart <span aria-hidden="true">↓</span></a>
+              <a class="button button-outline" href="https://github.com/dustfree999/project-memory-kit">
+                View the GitHub source <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+            <p class="demo-note">Dashboard screenshots use a temporary project with fictional records.</p>
+            <ul class="hero-facts" aria-label="Project details">
+              <li>Markdown files</li>
+              <li>Rebuildable SQLite index</li>
+              <li>Runs locally</li>
+            </ul>
+          </div>
+          <figure class="hero-shot">
+            <div class="shot-frame">
+              <img
+                src="assets/screenshots/memory-map.png"
+                alt="Project Memory Kit memory map showing records, tasks, and access paths for a fictional project"
+                width="1920"
+                height="1200"
+                fetchpriority="high"
+              />
+            </div>
+          </figure>
+        </div>
+        <div class="hero-bottom" aria-hidden="true">
+          <span>PROJECT MEMORY</span><span>LOCAL FIRST · FILE BASED</span>
+        </div>
+      </section>
+
+      <section class="section workflow" id="workflow" aria-labelledby="workflow-title">
+        <div class="wrap">
+          <div class="section-heading">
+            <p class="eyebrow eyebrow-dark">Work across sessions</p>
+            <h2 id="workflow-title">Keep the parts the next session needs</h2>
+            <p>Store key conclusions in the project directory. Retrieve context by task and make unfinished work explicit in each handoff.</p>
+          </div>
+          <div class="workflow-grid">
+            <article class="workflow-item">
+              <span class="workflow-mark" aria-hidden="true">A</span>
+              <h3>Save project memory</h3>
+              <p>Record verifiable facts, decisions, constraints, and lessons. Markdown is the source of truth; SQLite speeds up retrieval.</p>
+              <code>python memory.py remember</code>
+            </article>
+            <article class="workflow-item">
+              <span class="workflow-mark" aria-hidden="true">B</span>
+              <h3>Read relevant context</h3>
+              <p>A new session can retrieve project constraints, active tasks, recent handoffs, and related records.</p>
+              <code>python memory.py context</code>
+            </article>
+            <article class="workflow-item">
+              <span class="workflow-mark" aria-hidden="true">C</span>
+              <h3>Hand off unfinished work</h3>
+              <p>Include completed work, failed attempts, validation, and next steps so another agent can continue from the checkpoint.</p>
+              <code>python memory.py handoff</code>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section access-section" id="access" aria-labelledby="access-title">
+        <div class="wrap access-grid">
+          <div class="access-copy">
+            <p class="eyebrow eyebrow-dark">Memory access controls</p>
+            <h2 id="access-title">Manage memory access per agent</h2>
+            <p>Pause memory access for the whole project or for one agent. A temporary terminal session can also start without this project's memory.</p>
+            <ul class="feature-list">
+              <li><span>01</span><div><strong>Project switch</strong><p>Pause reads and writes through this project's memory tools.</p></div></li>
+              <li><span>02</span><div><strong>Agent rules</strong><p>Pause one agent or clear its override to inherit the project setting.</p></div></li>
+              <li><span>03</span><div><strong>One process</strong><p>Set <code>PROJECT_MEMORY_MODE=off</code> for the current process.</p></div></li>
+            </ul>
+            <p class="boundary-note">These switches control this kit's project-memory access. The host manages its built-in memory, context already injected, and direct file access.</p>
+          </div>
+          <figure class="access-shot">
+            <img
+              src="assets/screenshots/agent-management.png"
+              alt="Agent management dashboard showing inherited, paused, and project-level access for fictional agents"
+              width="1920"
+              height="1200"
+              loading="lazy"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section class="section theme-section" id="themes" aria-labelledby="themes-title">
+        <div class="wrap theme-grid">
+          <div class="theme-copy">
+            <p class="eyebrow eyebrow-dark">Local HTML console</p>
+            <h2 id="themes-title">Five dashboard themes</h2>
+            <p>Switch palettes and interface details from the dashboard. Your browser saves the selection without changing project memory records.</p>
+            <ul class="theme-swatches" aria-label="Dashboard themes">
+              <li><span class="swatch swatch-sage"></span>Sage</li>
+              <li><span class="swatch swatch-night"></span>Night Voyage</li>
+              <li><span class="swatch swatch-paper"></span>Warm Paper</li>
+              <li><span class="swatch swatch-graphite"></span>Graphite</li>
+              <li><span class="swatch swatch-terminal"></span>Amber Terminal</li>
+            </ul>
+          </div>
+          <figure class="theme-shot">
+            <img
+              src="assets/screenshots/amber-terminal.png"
+              alt="Amber Terminal theme of the memory dashboard showing records and activity for a fictional project"
+              width="1920"
+              height="1200"
+              loading="lazy"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section class="section clients-section" id="clients" aria-labelledby="clients-title">
+        <div class="wrap clients-grid">
+          <div>
+            <p class="eyebrow eyebrow-dark">Client setup</p>
+            <h2 id="clients-title">Start with the CLI, then connect a client</h2>
+          </div>
+          <div class="client-content">
+            <p>The CLI is the full interface. MCP, session hooks, rules, and skills depend on each client's configuration and support. After initialization, review and enable the connection in the target client.</p>
+            <div class="client-tags" aria-label="Client configurations documented in the repository">
+              <span>Codex</span><span>Claude Code</span><span>Gemini CLI</span><span>Cursor</span>
+              <span>GitHub Copilot</span><span>Kimi Code</span><span>Roo</span><span>Other CLI</span>
+            </div>
+            <a class="text-link" href="https://github.com/dustfree999/project-memory-kit/blob/main/docs/CLIENTS.md">
+              Read client setup and support levels <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="start-section" id="start" aria-labelledby="start-title">
+        <div class="wrap start-grid">
+          <div>
+            <p class="eyebrow">Get started</p>
+            <h2 id="start-title">Install the kit into an existing project</h2>
+            <p>Runtime use requires only the Python 3.10+ standard library. Run the fictional demo from the kit folder, then install it into a project.</p>
+            <a class="button button-lime" href="https://github.com/dustfree999/project-memory-kit/blob/main/README.en.md#install-into-an-existing-project">
+              Read installation instructions <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+          <div class="command-card" aria-label="Installation commands">
+            <div class="command-head"><span>PowerShell · Terminal</span><span>PYTHON 3.10+</span></div>
+            <pre><code>git clone https://github.com/dustfree999/project-memory-kit.git
+cd project-memory-kit
+python demo.py
+python memory.py install --target ./your-project</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-grid">
+        <a class="brand footer-brand" href="#top">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="9" cy="20" r="5" />
+            <circle cx="30" cy="9" r="5" />
+            <circle cx="30" cy="31" r="5" />
+            <path d="m14 18 11-7M14 22l11 7" />
+          </svg>
+          <span>project-memory-kit</span>
+        </a>
+        <p>Local project memory and handoffs for AI coding agents. MIT License.</p>
+        <div class="footer-links">
+          <a href="index.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+          <a href="https://github.com/dustfree999/project-memory-kit">GitHub</a>
+          <a href="https://github.com/dustfree999/project-memory-kit/blob/main/README.en.md">README</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
