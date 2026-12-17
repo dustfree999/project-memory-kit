@@ -1,0 +1,62 @@
+name: Bug report / 缺陷报告
+description: Report a reproducible problem in the kit / 报告可复现的问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include real project memory, local absolute paths, personal data, credentials, or tokens.
+        请勿粘贴真实项目记忆、本机绝对路径、个人信息、凭据或令牌。
+  - type: input
+    id: kit-version
+    attributes:
+      label: Kit version or commit / 工具版本或提交
+      placeholder: v0.1.0 or commit SHA / 版本号或提交 SHA
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Agent client / Agent 客户端
+      options:
+        - Codex
+        - Claude Code
+        - Gemini CLI
+        - Cursor
+        - GitHub Copilot
+        - Kimi Code
+        - Roo Code
+        - Cline
+        - Trae
+        - Windsurf
+        - Aider
+        - Other / 其他
+  - type: input
+    id: client-version
+    attributes:
+      label: Client version / 客户端版本
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Python version / 操作系统与 Python 版本
+      placeholder: Windows 11, Python 3.13
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Include the command and client profile, with private values removed. / 请写出命令和客户端 profile，并移除私人内容。
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior / 预期结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized output / 脱敏后的输出
+      description: Remove project records, local paths, personal data, credentials, and tokens. / 移除项目记录、本机路径、个人信息、凭据和令牌。

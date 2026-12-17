@@ -17,6 +17,9 @@ All notable changes to this project are documented here. Version numbers are pro
 - `install` support for adding the kit to an existing project while preserving its memory and config; it copies five tool whitelist files (`memory.py`, `clients.py`, `mcp_server.py`, `hook.py`, `tests/test_memory.py`), refuses an unmarked non-empty `.agent-memory/`, and reports conflicts as `manual`.
 - Fictional demo in the ignored `.demo/` directory, using `examples/fictional.json`, safe to re-run.
 - Release preflight script at `tools/check_release.py`.
+- GitHub bug, feature, and client-compatibility issue forms, a pull-request checklist, and bilingual support and conduct guidance.
+- GitHub Actions testing on Ubuntu and Windows with Python 3.10 and 3.13, plus weekly Dependabot updates for GitHub Actions.
+- Private vulnerability reporting enabled for the repository.
 - Chinese and English READMEs, plus documentation for installation, the client matrix, CLI, MCP, hooks, architecture, operations, security, limitations, and provenance.
 - Separate official-source evidence and narrowly scoped native-discovery records; native discovery is not presented as a model-session tool-call test.
 

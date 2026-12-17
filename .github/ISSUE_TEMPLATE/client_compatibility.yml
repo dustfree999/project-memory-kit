@@ -1,0 +1,72 @@
+name: Client compatibility report / 客户端兼容性报告
+description: Share a reproducible client setup result / 分享可复现的客户端接入结果
+title: "[Client] "
+labels: [question, help wanted]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report helps distinguish documented configuration from behavior verified in a real host.
+        本报告用于区分文档配置方式与真实宿主中的实测行为。
+
+        Remove real memory contents, private paths, personal information, credentials, and tokens.
+        请移除真实记忆内容、本机路径、个人信息、凭据和令牌。
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client / 客户端
+      options:
+        - Codex
+        - Claude Code
+        - Gemini CLI
+        - Cursor
+        - GitHub Copilot
+        - Kimi Code
+        - Roo Code
+        - Cline
+        - Trae
+        - Windsurf
+        - Aider
+        - Other / 其他
+    validations:
+      required: true
+  - type: input
+    id: client-version
+    attributes:
+      label: Client version / 客户端版本
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Python version / 操作系统与 Python 版本
+      placeholder: macOS 15, Python 3.13
+    validations:
+      required: true
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Integration path / 接入方式
+      options:
+        - CLI
+        - MCP
+        - Session hook / 会话钩子
+        - Project rules or Skill / 项目规则或 Skill
+        - Multiple paths / 多种方式
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup steps / 配置步骤
+      description: Include the selected profile and sanitized commands. / 写明 profile 和脱敏后的命令。
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Observed result / 实测结果
+      description: Say whether the host discovered and loaded the integration, and include sanitized output. / 说明宿主是否发现并加载接入，并附脱敏输出。
+    validations:
+      required: true

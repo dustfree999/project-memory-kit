@@ -1,0 +1,27 @@
+name: Feature request / 功能建议
+description: Describe a user problem and the outcome you need / 描述遇到的问题和期望结果
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For an open-ended workflow discussion, use GitHub Discussions. Do not post real project memory or secrets.
+        开放式工作流交流请使用 GitHub Discussions。请勿发布真实项目记忆或秘密信息。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? / 你想完成什么？
+      description: Describe the task or friction in your own workflow. / 描述你实际的任务或工作流阻碍。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome would help? / 什么结果会对你有帮助？
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Current workaround or alternatives / 当前的替代方案

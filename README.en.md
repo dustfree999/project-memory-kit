@@ -8,6 +8,8 @@ Switching from Claude Code to Codex halfway through debugging? Save what you ver
 
 Agents share Markdown records in your project directory through the CLI, MCP, or a session hook. SQLite holds a rebuildable index. The kit uses only the Python 3.10+ standard library. [Client setup and support levels (in Chinese)](docs/CLIENTS.md)
 
+[Discussions](https://github.com/dustfree999/project-memory-kit/discussions) · [Report a bug](https://github.com/dustfree999/project-memory-kit/issues/new/choose) · [Contributing](docs/CONTRIBUTING.md) · [Support](SUPPORT.md)
+
 > Status: v0.1.0 source (including client adapters and canonical Skill entries) is public on GitHub `main`, with no tag or package yet. Interfaces, file layout, and defaults may still change.
 >
 > This repository ships no real memory. Business tasks, file names, decisions, and port examples in the README, docs, `examples/`, and demo are fictional. Do not treat them as facts about any real project or person. The separate [local validation report](docs/VALIDATION.md) records actual test results and unverified boundaries.
@@ -263,6 +265,8 @@ The full list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 - [Architecture and data model](docs/ARCHITECTURE.md)
 - [Budgets, concurrency, backups, and operations](docs/OPERATIONS.md)
 - [Security](docs/SECURITY.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Support](SUPPORT.md)
 - [Known limitations](docs/LIMITATIONS.md)
 - [Contributing](docs/CONTRIBUTING.md)
 - [Provenance and licensing note](docs/PROVENANCE.md)
@@ -277,6 +281,8 @@ python -m unittest discover -s .agent-memory/tests -v
 python tools/check_release.py
 python demo.py
 ```
+
+Pull requests automatically run the test suite and release-content check on Linux and Windows with Python 3.10 and 3.13.
 
 Before committing, make sure no `records/`, `tasks/`, `events/`, `versions/`, `archive/`, `index.sqlite3`, `.demo/`, local client config, or secrets are included. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 

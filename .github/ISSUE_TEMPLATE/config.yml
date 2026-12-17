@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and workflow discussion / 使用问题与工作流讨论
+    url: https://github.com/dustfree999/project-memory-kit/discussions/categories/q-a
+    about: Ask usage questions and compare workflows / 询问使用方法或交流工作流
+  - name: Ideas and community feedback / 功能想法与社区反馈
+    url: https://github.com/dustfree999/project-memory-kit/discussions
+    about: Start a discussion before proposing broad changes / 大范围改动建议可先开讨论
+  - name: Private security report / 私密安全报告
+    url: https://github.com/dustfree999/project-memory-kit/security/advisories/new
+    about: Report vulnerabilities privately / 私密报告安全漏洞

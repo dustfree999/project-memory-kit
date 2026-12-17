@@ -8,6 +8,8 @@
 
 多个 Agent 通过 CLI、MCP 或会话钩子共享项目目录里的 Markdown 记录。SQLite 只存放可重建的索引。运行只需 Python 3.10+ 标准库。[查看客户端配置与支持范围](docs/CLIENTS.md)
 
+[使用讨论](https://github.com/dustfree999/project-memory-kit/discussions) · [报告缺陷](https://github.com/dustfree999/project-memory-kit/issues/new/choose) · [贡献指南](docs/CONTRIBUTING.md) · [使用支持](SUPPORT.md)
+
 > 状态：v0.1.0 源码（含本轮客户端适配与标准 Skill 入口）已公开于 GitHub `main` 分支，但尚无 tag 或 package。接口、文件布局和默认值仍可能变化。
 >
 > 本仓库不附带真实记忆。README、docs、`examples/` 和 demo 里的业务任务、文件名、决策及端口示例均为虚构，不是任何真实项目或个人的业务事实。[本地验收记录](docs/VALIDATION.md)单独记录实际执行的测试结果与未验证边界。
@@ -263,6 +265,8 @@ python memory.py now
 - [架构与数据模型](docs/ARCHITECTURE.md)
 - [预算、并发、备份与运维](docs/OPERATIONS.md)
 - [安全](docs/SECURITY.md)
+- [行为准则](CODE_OF_CONDUCT.md)
+- [使用支持](SUPPORT.md)
 - [已知限制](docs/LIMITATIONS.md)
 - [贡献指南](docs/CONTRIBUTING.md)
 - [来源与许可证说明](docs/PROVENANCE.md)
@@ -277,6 +281,8 @@ python -m unittest discover -s .agent-memory/tests -v
 python tools/check_release.py
 python demo.py
 ```
+
+Pull Request 会自动在 Linux 和 Windows、Python 3.10 和 3.13 上运行测试及发布内容检查。
 
 提交前请确认没有把 `records/`、`tasks/`、`events/`、`versions/`、`archive/`、`index.sqlite3`、`.demo/`、本机配置或密钥带进仓库。详见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
 

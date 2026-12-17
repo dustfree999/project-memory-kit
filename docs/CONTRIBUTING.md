@@ -32,6 +32,8 @@ python -m unittest discover -s .agent-memory/tests -v
 
 测试应使用临时目录，不依赖真实记忆、真实用户目录或网络。新增行为时补对应测试；修 bug 时先写能复现的测试。
 
+GitHub Pull Request 会自动在 Linux 和 Windows、Python 3.10 和 3.13 上运行这组测试和发布内容检查。结果不通过时，请先在对应平台复现并在 PR 中说明。
+
 不要在文档、README 或 CHANGELOG 里写未经核实的测试数量、覆盖率、基准或百分比。
 
 ## Demo
@@ -111,6 +113,8 @@ git status --short
 - 更新相关文档和 CHANGELOG。
 - 不要在没有用户要求的情况下提交、打 tag 或发布。
 - 不要添加与改动无关的格式化噪音。
+
+GitHub 上的缺陷、功能建议和客户端兼容性报告使用对应的 Issue 表单。使用问题与开放式体验交流放在 Discussions。提交前阅读 [行为准则](../CODE_OF_CONDUCT.md) 和 [使用支持](../SUPPORT.md)。
 
 ## 许可证
 
