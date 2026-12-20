@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import shutil
@@ -403,6 +404,210 @@ class MemoryTestCase(unittest.TestCase):
         self.assertEqual(self.store.staleness(self.store.get(record.id)), [])
         self.assertIsNotNone(self.store.get(record.id).verified_at)
 
+    def test_changed_dependency_moves_record_out_of_context_until_reviewed(self) -> None:
+        source = self.tmp / "src"
+        source.mkdir()
+        target = source / "auth.py"
+        target.write_text("v1", encoding="utf-8")
+        record = self.store.remember(
+            kind="lesson", title="Auth route behavior", body="The handler uses route A.",
+            agent="codex", applies_to=["src/**/*.py"],
+        )
+        target.write_text("v2", encoding="utf-8")
+
+        self.assertEqual(self.store.search("Auth route behavior"), [])
+        reviewed = self.store.get(record.id)
+        self.assertEqual(reviewed.status, "needs_review")
+        self.assertIn("需要人工复核", self.store.context("Auth route behavior"))
+
+        self.store.mark_verified(record.id, agent="codex")
+        self.assertEqual(self.store.get(record.id).status, "active")
+        self.assertEqual([item.id for item in self.store.search("Auth route behavior")], [record.id])
+
+    def test_stale_verify_command_moves_record_to_review_queue(self) -> None:
+        record = self.store.remember(
+            kind="fact", title="Endpoint availability", body="The endpoint is available.",
+            agent="codex", verify_cmd="python check_endpoint.py",
+        )
+        path = self.store.records_dir / f"{record.id}.md"
+        text = path.read_text(encoding="utf-8")
+        raw, body = text[4:].split("\n---\n", 1)
+        fields = json.loads(raw)
+        fields["created_at"] = fields["updated_at"] = "2020-01-01T00:00:00+00:00"
+        aged = memory.MemoryRecord(**{
+            **record.__dict__,
+            "created_at": fields["created_at"],
+            "updated_at": fields["updated_at"],
+        })
+        fields["content_hash"] = self.store.content_hash(aged)
+        path.write_text(
+            "---\n" + json.dumps(fields, ensure_ascii=False, indent=2) + "\n---\n" + body,
+            encoding="utf-8",
+        )
+        self.store.reindex()
+
+        self.assertEqual(self.store.search("Endpoint availability"), [])
+        self.assertEqual(self.store.get(record.id).status, "needs_review")
+
+    def test_topic_key_rejects_conflicting_decision_until_superseded(self) -> None:
+        old = self.store.remember(
+            kind="decision", title="Map route choice", body="Use route A.",
+            agent="codex", topic_key="map.route",
+        )
+        duplicate = self.store.remember(
+            kind="decision", title="Map route choice", body="Use route A.",
+            agent="codex", topic_key="map.route",
+        )
+        self.assertEqual(duplicate.id, old.id)
+        self.assertEqual(self.store.last_write_status, "duplicate")
+        with self.assertRaisesRegex(ValueError, "supersedes"):
+            self.store.remember(
+                kind="decision", title="Updated map route", body="Use route B.",
+                agent="codex", topic_key="map.route",
+            )
+
+        new = self.store.remember(
+            kind="decision", title="Updated map route", body="Use route B.",
+            agent="codex", topic_key="map.route", supersedes=[old.id],
+        )
+        self.assertEqual(self.store.get(old.id).status, "superseded")
+        self.assertEqual(self.store.get(new.id).topic_key, "map.route")
+
+    def test_unknown_agent_cannot_write_decisions_or_constraints(self) -> None:
+        with self.assertRaisesRegex(ValueError, "stable --actor"):
+            self.store.remember(
+                kind="decision", title="Decision", body="Use route A.",
+                agent="unknown-agent",
+            )
+        self.store.remember(kind="fact", title="Fact", body="A fact.", agent="unknown-agent")
+        self.assertTrue(any("unknown-agent" in warning for warning in self.store.last_warnings))
+
+    def test_record_keeps_client_and_session_provenance(self) -> None:
+        record = self.store.remember(
+            kind="lesson", title="Session provenance", body="A test-only note.",
+            agent="codex-session-123", client="codex", session_id="session-123",
+        )
+        loaded = self.store.get(record.id)
+        self.assertEqual(loaded.agent, "codex-session-123")
+        self.assertEqual(loaded.client, "codex")
+        self.assertEqual(loaded.session_id, "session-123")
+
+    def test_task_update_checks_owner_and_revision(self) -> None:
+        task = self.store.task_start(task_id="cas-task", title="CAS", goal="Test CAS", agent="agent-a")
+        with self.assertRaises(PermissionError):
+            self.store.task_update("cas-task", agent="agent-b", summary="overwrite")
+        with self.assertRaisesRegex(ValueError, "revision"):
+            self.store.task_update(
+                "cas-task", agent="agent-a", summary="stale update",
+                expected_revision=task.revision - 1,
+            )
+        updated = self.store.task_update(
+            "cas-task", agent="agent-a", summary="current update",
+            expected_revision=task.revision,
+        )
+        self.assertEqual(updated.revision, task.revision + 1)
+
+    def test_task_update_from_new_session_requires_reclaim(self) -> None:
+        task = self.store.task_start(
+            task_id="session-task", title="Session handoff", goal="Resume safely",
+            agent="stable-agent", session_id="session-a",
+        )
+        with self.assertRaisesRegex(ValueError, "task-claim"):
+            self.store.task_update(
+                task.id, agent="stable-agent", session_id="session-b", summary="stale",
+            )
+        claimed = self.store.task_claim(
+            task.id, agent="stable-agent", session_id="session-b",
+        )
+        updated = self.store.task_update(
+            task.id, agent="stable-agent", session_id="session-b",
+            expected_revision=claimed.revision, summary="resumed",
+        )
+        self.assertEqual(updated.session_id, "session-b")
+
+    def test_closing_task_archives_handoffs_from_default_context(self) -> None:
+        self.store.task_start(task_id="handoff-task", title="Handoff", goal="Test lifecycle", agent="agent-a")
+        record = self.store.handoff(
+            task_id="handoff-task", agent="agent-a", summary="A handoff for a live task.",
+        )
+        self.store.task_update("handoff-task", agent="agent-a", state="done")
+
+        self.assertEqual(self.store.get(record.id).status, "archived")
+        self.assertIsNone(self.store.latest_handoff(open_only=True))
+        self.assertEqual(
+            self.store.latest_handoff("handoff-task", include_archived=True).id,
+            record.id,
+            "Explicit task resume must retain access to the archived handoff",
+        )
+
+    def test_legacy_handoff_for_closed_task_is_archived_during_maintenance(self) -> None:
+        self.store.task_start(task_id="legacy-done", title="Legacy", goal="Old task", agent="agent-a")
+        record = self.store.handoff(task_id="legacy-done", agent="agent-a", summary="Old handoff")
+        task = self.store.get_task("legacy-done")
+        task.state = "done"
+        task.lease_until = None
+        self.store._write_task(task)
+
+        self.store.refresh_review_state()
+
+        self.assertEqual(self.store.get(record.id).status, "archived")
+        self.assertIsNone(self.store.latest_handoff())
+        self.assertEqual(self.store.latest_handoff("legacy-done", include_archived=True).id, record.id)
+
+    def test_scope_registry_enforces_registered_scopes(self) -> None:
+        self.store.set_scope("project", label="项目全局", default=True)
+        self.store.set_scope("backend", parent="project", label="后端", enforce=True)
+        self.store.remember(kind="fact", title="Global fact", body="Shared.", agent="codex")
+        self.store.remember(
+            kind="fact", title="Backend fact", body="Backend only.", agent="codex", scope="backend/api",
+        )
+        with self.assertRaisesRegex(ValueError, "未登记"):
+            self.store.remember(kind="fact", title="Unknown scope", body="No.", agent="codex", scope="random")
+
+        hits = {record.title for record in self.store.search("", scope="backend", limit=50)}
+        self.assertEqual(hits, {"Global fact", "Backend fact"})
+
+    def test_recency_decay_is_longer_for_lessons_than_handoffs(self) -> None:
+        old_time = "2026-10-01T00:00:00+00:00"
+        lesson = memory.MemoryRecord(
+            id="lesson", kind="lesson", scope="project", title="Lesson", body="x",
+            agent="codex", created_at=old_time, updated_at=old_time,
+        )
+        handoff = memory.MemoryRecord(
+            id="handoff", kind="handoff", scope="project", title="Handoff", body="x",
+            agent="codex", created_at=old_time, updated_at=old_time,
+        )
+        lesson_score = memory.MemoryStore._breakdown(lesson, [], "project")["recency"]
+        handoff_score = memory.MemoryStore._breakdown(handoff, [], "project")["recency"]
+        self.assertGreater(lesson_score, handoff_score)
+
+    def test_legacy_record_hash_survives_schema_upgrade(self) -> None:
+        home = self.tmp / ".agent-memory"
+        records = home / "records"
+        records.mkdir(parents=True, exist_ok=True)
+        legacy_payload = {
+            "id": "fact-legacy", "kind": "fact", "scope": "project",
+            "title": "Legacy record", "body": "Old data stays byte-for-byte stable.",
+            "tags": [], "status": "active", "confidence": "medium", "importance": 0.6,
+            "agent": "codex", "source": "", "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00", "expires_at": None,
+            "verified_at": None, "verified_by": None, "applies_to": [], "file_hashes": {},
+            "supersedes": [], "superseded_by": None, "task_id": None,
+            "verify_cmd": "", "pinned": False,
+        }
+        content_hash = hashlib.sha256(
+            json.dumps(legacy_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        stored = {**legacy_payload, "content_hash": content_hash}
+        path = records / "fact-legacy.md"
+        original = "---\n" + json.dumps(stored, ensure_ascii=False, indent=2) + "\n---\n\n" + legacy_payload["body"] + "\n"
+        path.write_text(original, encoding="utf-8")
+
+        store = memory.MemoryStore(self.tmp)
+
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        self.assertTrue(store.verify()["ok"], store.verify()["problems"])
+
     def test_dangling_supersede_is_detected(self) -> None:
         record = self.store.remember(kind="fact", title="A", body="B", agent="a")
         path = self.store.records_dir / f"{record.id}.md"
@@ -472,7 +677,7 @@ class MemoryTestCase(unittest.TestCase):
         self.assertEqual(self.store.last_warnings, [])
 
     def test_constraint_requires_source(self) -> None:
-        # 约束优先展示但受预算限制；没有出处则无法核实。
+        # 约束会无条件注入每次会话，没有出处就无法被推翻。
         with self.assertRaises(ValueError):
             self.store.remember(
                 kind="constraint", title="不许改公开 API", body="x", agent="a"
@@ -518,7 +723,7 @@ class MemoryTestCase(unittest.TestCase):
         )
         self.store.reindex()
         kinds = {item["kind"] for item in self.store.verify()["problems"]}
-        self.assertIn("needs_recheck", kinds)
+        self.assertIn("needs_review", kinds)
 
         # 标记复核后应当消失
         self.store.mark_verified(record.id, agent="b")
@@ -725,6 +930,20 @@ class MemoryTestCase(unittest.TestCase):
                 "--project-root", root, "--actor", "claude", "get", "不存在",
             ]), 2)
 
+    def test_cli_derives_a_traceable_actor_from_client_and_session(self) -> None:
+        root = str(self.tmp)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            status = memory.main([
+                "--project-root", root, "--client", "codex", "--session-id", "session-a",
+                "remember", "--kind", "fact", "--title", "CLI provenance",
+                "--body", "Fixture content.",
+            ])
+        self.assertEqual(status, 0)
+        record = self.store.search("CLI provenance")[0]
+        self.assertTrue(record.agent.startswith("codex-"))
+        self.assertEqual(record.client, "codex")
+        self.assertEqual(record.session_id, "session-a")
+
     def test_cli_rejects_invalid_kind(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             memory.build_parser().parse_args([
@@ -750,6 +969,29 @@ class MemoryTestCase(unittest.TestCase):
 
         unknown = server.handle({"jsonrpc": "2.0", "id": 3, "method": "no/such"})
         self.assertEqual(unknown["error"]["code"], -32601)
+
+    def test_mcp_writes_client_session_and_topic_provenance(self) -> None:
+        import importlib
+
+        server = importlib.import_module("mcp_server")
+        old_actor, old_client, old_session = server.ACTOR, server.CLIENT, server.SESSION_ID
+        old_store = server._store
+        try:
+            server.ACTOR = "fixture-mcp-agent"
+            server.CLIENT = "codex"
+            server.SESSION_ID = "fixture-mcp-session"
+            server._store = lambda: self.store
+            payload = json.loads(server.call_tool("memory_remember", {
+                "kind": "decision", "title": "FICTIONAL MCP decision",
+                "body": "FICTIONAL route choice.", "topic_key": "mcp.route",
+            }))
+            record = self.store.get(payload["id"])
+            self.assertEqual(record.client, "codex")
+            self.assertEqual(record.session_id, "fixture-mcp-session")
+            self.assertEqual(record.topic_key, "mcp.route")
+        finally:
+            server.ACTOR, server.CLIENT, server.SESSION_ID = old_actor, old_client, old_session
+            server._store = old_store
 
     def test_mcp_resources_are_readable(self) -> None:
         import importlib

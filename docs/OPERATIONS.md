@@ -44,17 +44,23 @@ python .agent-memory/memory.py handoff --task <id> --summary "..." \
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "context_budget": 6000,
   "now_budget": 1400,
   "archive_after_days": 90,
   "sensitive_policy": "warn",
-  "agents": {}
+  "agents": {},
+  "scope_registry": {
+    "enforced": false,
+    "default": "project",
+    "scopes": {"project": {"label": "项目全局", "parent": ""}}
+  }
 }
 ```
 
 - `context_budget` / `now_budget`：默认预算；
 - `stale_after_days`：带 `verify_cmd` 的记录多久没复核就提醒，默认 90；
+- `scope_registry`：登记作用域；只有 `enforced` 为 `true` 时才拒绝未登记作用域；
 - `sensitive_policy`：`warn`、`ask`、`off`；记录命令在用户确认后可加 `--allow-sensitive`，任务字段使用同一策略但没有覆盖开关；
 - `archive_after_days` 是保留的配置项；`gc` 的实际天数由 `--days` 控制，默认 90。
 
@@ -101,7 +107,9 @@ python .agent-memory/memory.py handoff --task <id> --summary "..." \
 - 只有“持有未过期租约且 owner 是别人”才会拒绝领取；
 - 仅有 owner 没有租约，不阻止别人接管；
 - 租约过期后可以被接管；
-- `task-update` 不是所有权门禁；它不会阻止非 owner 更新任务；
+- `task-update` 检查 owner；传入已读取的 `revision` 可防止并发覆盖；
+- 有 session 来源的任务从新会话继续时，先 `task-claim`，再用领取后返回的 revision 更新；
+- 租约过期后的其他 owner 先领取，或明确使用 `--takeover`；
 - 任务字段使用同一敏感策略，但没有 `--allow-sensitive` 覆盖开关；`ask` 命中时必须脱敏；
 - 租约是协作约定，**不是业务锁**，不是事务，不是权限系统；
 - 时钟偏差、复制目录、网络文件系统、手改 JSON 都可能破坏假设；
@@ -284,8 +292,12 @@ python -m unittest discover -s .agent-memory/tests -v
 | `stale_reference` | 依赖文件变了 | 重新确认，必要时 `verify-record` 或写新记录 |
 | `dangling_supersede` | 取代目标不存在 | 恢复目标或修正记录 |
 | `expired_active` | 过期但仍活跃 | `gc` 归档，或更新过期时间 |
-| `needs_recheck` | 太久没复核 | 运行 `verify_cmd`，确认后 `verify-record` |
+| `needs_review` | 依赖文件变化或复核周期到期 | 人工检查；确认后 `verify-record`，该命令不会执行 `verify_cmd` |
+| `conflicting_topic` | 同作用域同主题键有多条未结束的决策/约束 | 人工检查后以 `remember --supersedes` 建立新结论 |
 | `duplicate_title` | 同作用域同名活跃记录 | 人工确认是否矛盾，必要时 `supersede` |
+| `missing_topic_key` | 决策/约束缺少稳定主题键 | 确认主题后使用 `update --topic-key` |
+| `unknown_agent` | 写入来源身份未知 | 保留来源警告，不猜测历史写入者 |
+| `unregistered_scope` | 启用白名单后仍有未登记作用域 | 登记作用域或人工调整归属 |
 | `expired_lease` | 任务租约过期 | 重新 `task-claim` 或 `task-release` |
 
 ### SQLite 锁

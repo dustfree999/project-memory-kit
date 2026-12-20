@@ -34,13 +34,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 KIT_MARKER = "project-memory-kit"
 KIT_VERSION = 1
 MEMORY_DIR_NAME = ".agent-memory"
 
 KINDS = ("fact", "decision", "constraint", "lesson", "handoff", "question", "note")
-STATUSES = ("active", "superseded", "forgotten", "archived")
+STATUSES = ("active", "needs_review", "superseded", "forgotten", "archived")
 CONFIDENCES = ("high", "medium", "low")
 
 # 写入前的敏感信息检查，分两档。
@@ -101,6 +101,15 @@ W_IMPORTANCE = 0.35
 W_RELEVANCE = 0.30
 RECENCY_HALF_LIFE_HOURS = 336.0
 SCOPE_BONUS = 0.15
+KIND_RECENCY_HALF_LIFE_HOURS = {
+    "handoff": 168.0,
+    "note": 168.0,
+    "question": 336.0,
+    "fact": 720.0,
+    "lesson": 2160.0,
+    "decision": 2160.0,
+    "constraint": 4320.0,
+}
 
 DEFAULT_CONTEXT_BUDGET = 6000  # characters, roughly 1500 tokens
 DEFAULT_NOW_BUDGET = 1400
@@ -147,6 +156,51 @@ def normalise_tags(tags: Iterable[str]) -> list[str]:
         if cleaned and cleaned not in result:
             result.append(cleaned)
     return result
+
+
+def normalise_topic_key(topic_key: str) -> str:
+    """规范化用于结论冲突检测的主题键。"""
+    raw = str(topic_key or "").strip()
+    if not raw:
+        return ""
+    if len(raw) > 160 or not raw.isprintable():
+        raise ValueError("topic_key 必须是 1 到 160 个可见字符")
+    return _slug(raw, fallback="")
+
+
+def is_unknown_agent(name: str) -> bool:
+    return agent_key(str(name or "")) in {
+        "", "unknown", "unknown-agent", "anonymous", "anonymous-agent",
+    }
+
+
+def checked_actor(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValueError("Actor 名称须为文本")
+    actor = name.strip()
+    if not actor or len(actor) > 120 or not actor.isprintable():
+        raise ValueError("Actor 名称须为 1 到 120 个可见字符")
+    return actor
+
+
+def checked_session_id(value: str) -> str:
+    session = str(value or "").strip()
+    if len(session) > 160 or (session and not session.isprintable()):
+        raise ValueError("session_id 必须不超过 160 个可见字符")
+    return session
+
+
+def current_session_id(explicit: str = "") -> str:
+    if explicit.strip():
+        return checked_session_id(explicit)
+    for name in (
+        "PROJECT_MEMORY_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
+        "CLAUDE_SESSION_ID", "CURSOR_TRACE_ID", "GEMINI_SESSION_ID",
+    ):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return checked_session_id(value)
+    return ""
 
 
 def tokenise(query: str) -> list[str]:
@@ -372,6 +426,33 @@ def read_config(root: str | Path | None = None) -> dict[str, Any]:
             raise ValueError("Agent 的 enabled 必须是布尔值或 null")
         normalized[key] = setting
     access["agents"] = normalized
+    registry = data.get("scope_registry")
+    if registry is not None:
+        if not isinstance(registry, dict):
+            raise ValueError("config.json 中 scope_registry 必须是对象")
+        enforced = registry.get("enforced", False)
+        if not isinstance(enforced, bool):
+            raise ValueError("scope_registry.enforced 必须为布尔值")
+        scopes = registry.get("scopes", {})
+        if not isinstance(scopes, dict):
+            raise ValueError("scope_registry.scopes 必须是对象")
+        normalized_scopes: dict[str, dict[str, Any]] = {}
+        for name, setting in scopes.items():
+            scope_name = normalise_scope(str(name))
+            if isinstance(setting, str):
+                setting = {"label": setting}
+            if not isinstance(setting, dict):
+                raise ValueError(f"scope_registry 中 {scope_name} 配置必须是对象")
+            parent = str(setting.get("parent", "")).strip()
+            normalized_scopes[scope_name] = {
+                **setting,
+                "parent": normalise_scope(parent) if parent else "",
+            }
+        normalized_scopes.setdefault("project", {"label": "项目全局", "parent": ""})
+        default_scope = normalise_scope(str(registry.get("default", "project")))
+        if default_scope not in normalized_scopes:
+            raise ValueError(f"scope_registry.default 未登记：{default_scope}")
+        registry.update(enforced=enforced, default=default_scope, scopes=normalized_scopes)
     return data
 
 
@@ -441,6 +522,9 @@ class MemoryRecord:
     # 置顶优先于普通记录，但不保证进入预算有限的上下文。
     pinned: bool = False
     content_hash: str = ""
+    topic_key: str = ""
+    client: str = ""
+    session_id: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -468,6 +552,9 @@ class MemoryRecord:
             "verify_cmd": self.verify_cmd,
             "pinned": self.pinned,
             "content_hash": self.content_hash,
+            "topic_key": self.topic_key,
+            "client": self.client,
+            "session_id": self.session_id,
         }
 
     def summary_dict(self) -> dict[str, Any]:
@@ -491,6 +578,9 @@ class Task:
     created_at: str = ""
     updated_at: str = ""
     revision: int = 1
+    scope: str = "project"
+    client: str = ""
+    session_id: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -506,6 +596,9 @@ class Task:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "revision": self.revision,
+            "scope": self.scope,
+            "client": self.client,
+            "session_id": self.session_id,
         }
 
 
@@ -559,9 +652,67 @@ class MemoryStore:
             "now_budget": DEFAULT_NOW_BUDGET,
             "agents": {},
             "archive_after_days": 90,
+            "scope_registry": {
+                "enforced": False,
+                "default": "project",
+                "scopes": {"project": {"label": "项目全局", "parent": ""}},
+            },
         }
         defaults.update(read_config(self.root))
         return defaults
+
+    def scope_registry(self) -> dict[str, Any]:
+        registry = self.config().get("scope_registry", {})
+        scopes = registry.get("scopes", {})
+        if "project" not in scopes:
+            scopes = {"project": {"label": "项目全局", "parent": ""}, **scopes}
+        return {
+            "enforced": bool(registry.get("enforced", False)),
+            "default": normalise_scope(str(registry.get("default", "project"))),
+            "scopes": scopes,
+        }
+
+    def validate_scope(self, scope: str, *, for_write: bool = False) -> str:
+        normalized = normalise_scope(scope)
+        registry = self.scope_registry()
+        if not registry["enforced"]:
+            return normalized
+        if normalized in registry["scopes"]:
+            return normalized
+        if any(normalized.startswith(name + "/") for name in registry["scopes"]):
+            return normalized
+        action = "写入" if for_write else "检索"
+        raise ValueError(f"{action}作用域未登记：{normalized}。请先运行 scope-add")
+
+    def set_scope(self, scope: str, *, parent: str = "", label: str = "",
+                  description: str = "", default: bool = False,
+                  enforce: bool | None = None) -> dict[str, Any]:
+        scope = normalise_scope(scope)
+        parent = normalise_scope(parent) if parent else ""
+        if parent == scope:
+            raise ValueError("作用域不能把自己设为父级")
+        with self.locked():
+            config = read_config(self.root)
+            registry = config.setdefault("scope_registry", {
+                "enforced": False,
+                "default": "project",
+                "scopes": {"project": {"label": "项目全局", "parent": ""}},
+            })
+            scopes = registry.setdefault("scopes", {})
+            scopes.setdefault("project", {"label": "项目全局", "parent": ""})
+            if parent and parent not in scopes:
+                raise ValueError(f"父级作用域未登记：{parent}")
+            scopes[scope] = {
+                "label": label.strip() or scope,
+                "description": description.strip(),
+                "parent": parent,
+            }
+            if default:
+                registry["default"] = scope
+            if enforce is not None:
+                registry["enforced"] = enforce
+            atomic_write(self.config_path, _json(config) + "\n")
+        return self.scope_registry()
 
     def set_memory_access(self, enabled: bool | None, *, agent: str | None = None,
                           action: str = "set") -> None:
@@ -676,6 +827,9 @@ class MemoryStore:
                     task_id TEXT,
                     verify_cmd TEXT NOT NULL DEFAULT '',
                     pinned INTEGER NOT NULL DEFAULT 0,
+                    topic_key TEXT NOT NULL DEFAULT '',
+                    client TEXT NOT NULL DEFAULT '',
+                    session_id TEXT NOT NULL DEFAULT '',
                     content_hash TEXT NOT NULL,
                     path TEXT NOT NULL
                 );
@@ -694,7 +848,10 @@ class MemoryStore:
                     blocked_reason TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    revision INTEGER NOT NULL
+                    revision INTEGER NOT NULL,
+                    scope TEXT NOT NULL DEFAULT 'project',
+                    client TEXT NOT NULL DEFAULT '',
+                    session_id TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS events (
@@ -715,9 +872,20 @@ class MemoryStore:
         for name, definition in (
             ("verify_cmd", "TEXT NOT NULL DEFAULT ''"),
             ("pinned", "INTEGER NOT NULL DEFAULT 0"),
+            ("topic_key", "TEXT NOT NULL DEFAULT ''"),
+            ("client", "TEXT NOT NULL DEFAULT ''"),
+            ("session_id", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in columns:
                 connection.execute(f"ALTER TABLE records ADD COLUMN {name} {definition}")
+        task_columns = {row["name"] for row in connection.execute("PRAGMA table_info(tasks)")}
+        for name, definition in (
+            ("scope", "TEXT NOT NULL DEFAULT 'project'"),
+            ("client", "TEXT NOT NULL DEFAULT ''"),
+            ("session_id", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if name not in task_columns:
+                connection.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
 
     # -- 写锁 -----------------------------------------------------------
 
@@ -765,6 +933,9 @@ class MemoryStore:
             for key, value in record.as_dict().items()
             if key != "content_hash"
         }
+        for key in ("topic_key", "client", "session_id"):
+            if not payload.get(key):
+                payload.pop(key, None)
         return hashlib.sha256(_serialise(payload).encode("utf-8")).hexdigest()
 
     @staticmethod
@@ -820,6 +991,9 @@ class MemoryStore:
             task_id=fields.get("task_id"),
             verify_cmd=str(fields.get("verify_cmd", "")),
             pinned=bool(fields.get("pinned", False)),
+            topic_key=normalise_topic_key(str(fields.get("topic_key", ""))),
+            client=agent_key(str(fields.get("client", ""))) if fields.get("client") else "",
+            session_id=checked_session_id(str(fields.get("session_id", ""))),
             content_hash=str(fields.get("content_hash", "")),
         )
 
@@ -830,8 +1004,8 @@ class MemoryStore:
             (id, kind, scope, title, body, tags, status, confidence, importance,
              agent, source, created_at, updated_at, expires_at, verified_at,
              verified_by, applies_to, file_hashes, supersedes, superseded_by,
-             task_id, verify_cmd, pinned, content_hash, path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             task_id, verify_cmd, pinned, topic_key, client, session_id, content_hash, path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id, record.kind, record.scope, record.title, record.body,
@@ -841,7 +1015,8 @@ class MemoryStore:
                 record.verified_by, _serialise(list(record.applies_to)),
                 _serialise(record.file_hashes), _serialise(list(record.supersedes)),
                 record.superseded_by, record.task_id, record.verify_cmd,
-                int(record.pinned), record.content_hash, str(path),
+                int(record.pinned), record.topic_key, record.client, record.session_id,
+                record.content_hash, str(path),
             ),
         )
 
@@ -870,6 +1045,9 @@ class MemoryStore:
             task_id=row["task_id"],
             verify_cmd=row["verify_cmd"],
             pinned=bool(row["pinned"]),
+            topic_key=row["topic_key"],
+            client=row["client"],
+            session_id=row["session_id"],
             content_hash=row["content_hash"],
         )
 
@@ -913,6 +1091,23 @@ class MemoryStore:
 
     # -- 写入记录 ---------------------------------------------------
 
+    @staticmethod
+    def _topic_conflict_kinds() -> tuple[str, ...]:
+        return ("constraint", "decision")
+
+    def _topic_conflicts(self, connection: sqlite3.Connection, *, scope: str,
+                         topic_key: str, ignore_ids: Sequence[str] = ()) -> list[MemoryRecord]:
+        if not topic_key:
+            return []
+        rows = connection.execute(
+            "SELECT * FROM records WHERE scope = ? AND topic_key = ? "
+            "AND kind IN ('constraint', 'decision') "
+            "AND status IN ('active', 'needs_review')",
+            (scope, topic_key),
+        ).fetchall()
+        ignored = set(ignore_ids)
+        return [self._row_to_record(row) for row in rows if row["id"] not in ignored]
+
     def _check_sensitive(self, *fields: str, allow_sensitive: bool = False) -> None:
         """所有新写入内容共用策略；提示不包含命中的凭据原文。"""
         self.last_warnings = []
@@ -950,16 +1145,26 @@ class MemoryStore:
         record_id: str | None = None,
         verify_cmd: str = "",
         pinned: bool = False,
+        topic_key: str = "",
+        client: str = "",
+        session_id: str = "",
         allow_sensitive: bool = False,
         created_at: str = "",
         updated_at: str = "",
     ) -> MemoryRecord:
+        self.last_warnings = []
         if kind not in KINDS:
             raise ValueError(f"kind 必须是以下之一：{', '.join(KINDS)}")
         if confidence not in CONFIDENCES:
             raise ValueError(f"confidence 必须是以下之一：{', '.join(CONFIDENCES)}")
         if not title.strip() or not body.strip() or not agent.strip():
             raise ValueError("title、body 和 agent 都是必填的")
+        agent = checked_actor(agent)
+        client = agent_key(client.strip()) if client.strip() else ""
+        session_id = checked_session_id(session_id)
+        topic_key = normalise_topic_key(topic_key)
+        if kind in self._topic_conflict_kinds() and is_unknown_agent(agent):
+            raise ValueError(f"{kind} 必须使用稳定身份（stable --actor），不能由 unknown-agent 创建")
         tags = tuple(tags)
         self._check_sensitive(title, body, source, verify_cmd, agent, scope, *tags,
                               allow_sensitive=allow_sensitive)
@@ -969,7 +1174,11 @@ class MemoryStore:
                 "constraint 必须写 --source（用户原话、文件路径或链接），"
                 "否则下一个 agent 无法判断该不该遵守它。"
             )
-        scope = normalise_scope(scope)
+        scope = self.validate_scope(scope, for_write=True)
+        if is_unknown_agent(agent):
+            self.last_warnings.append("当前写入者是 unknown-agent，来源无法稳定追踪；建议使用 --actor。")
+        if kind in self._topic_conflict_kinds() and not topic_key:
+            self.last_warnings.append(f"{kind} 尚未声明 --topic-key，系统无法检查异名结论冲突。")
         now = utc_now()
         record_id = record_id or (
             f"{kind}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
@@ -1007,6 +1216,9 @@ class MemoryStore:
             task_id=task_id,
             verify_cmd=verify_cmd.strip(),
             pinned=bool(pinned),
+            topic_key=topic_key,
+            client=client,
+            session_id=session_id,
         )
         record = replace(record, content_hash=self.content_hash(record))
         path = self._record_path(record.id)
@@ -1024,7 +1236,8 @@ class MemoryStore:
             # 一字不差的重复不再写一遍：记忆库被同一事实塞满是最常见的退化。
             fingerprint = dedup_fingerprint(record.title, record.body)
             for row in connection.execute(
-                "SELECT * FROM records WHERE kind = ? AND scope = ? AND status = 'active'",
+                "SELECT * FROM records WHERE kind = ? AND scope = ? "
+                "AND status IN ('active', 'needs_review')",
                 (record.kind, record.scope),
             ).fetchall():
                 existing = self._row_to_record(row)
@@ -1033,6 +1246,13 @@ class MemoryStore:
                     self._event(connection, record.agent, "dedup", existing.id,
                                 {"attempted_kind": record.kind})
                     return existing
+            conflicts = self._topic_conflicts(
+                connection, scope=record.scope, topic_key=record.topic_key,
+                ignore_ids=record.supersedes,
+            )
+            if conflicts and record.kind in self._topic_conflict_kinds():
+                ids = ", ".join(item.id for item in conflicts)
+                raise ValueError(f"主题 {record.topic_key!r} 已有未结束结论：{ids}。请使用 --supersedes 明确取代旧结论")
             atomic_write(path, self.render(record))
             self._put_record(connection, record, path)
             self._event(connection, agent, "remember", record.id,
@@ -1060,6 +1280,7 @@ class MemoryStore:
 
     def ask(self, *, title: str, body: str, agent: str, scope: str = "project",
             tags: Iterable[str] = (), source: str = "",
+            client: str = "", session_id: str = "",
             allow_sensitive: bool = False) -> MemoryRecord:
         """记一个待决问题。
 
@@ -1069,11 +1290,13 @@ class MemoryStore:
         return self.remember(
             kind="question", title=title, body=body, agent=agent,
             scope=scope, tags=tags, source=source, importance=0.65,
+            client=client, session_id=session_id,
             allow_sensitive=allow_sensitive,
         )
 
     def resolve_question(self, question_id: str, *, answer: str, agent: str,
-                         title: str = "", allow_sensitive: bool = False) -> MemoryRecord:
+                         title: str = "", client: str = "", session_id: str = "",
+                         allow_sensitive: bool = False) -> MemoryRecord:
         """用一条决策回答待决问题，并取代它。
 
         答案存成 ``decision`` 而不是把问题改成 resolved——决策本身
@@ -1092,10 +1315,12 @@ class MemoryStore:
             supersedes=(question_id,),
             task_id=question.task_id,
             importance=0.8,
+            client=client, session_id=session_id,
             allow_sensitive=allow_sensitive,
         )
 
     def supersede(self, old_id: str, new_id: str, *, agent: str) -> MemoryRecord:
+        agent = checked_actor(agent)
         with self.locked(), self._connect() as connection:
             old_row = connection.execute(
                 "SELECT * FROM records WHERE id = ?", (old_id,)
@@ -1105,6 +1330,10 @@ class MemoryStore:
             ).fetchone()
             if old_row is None or new_row is None:
                 raise KeyError("两条记录都必须存在")
+            if is_unknown_agent(agent) and any(
+                row["kind"] in self._topic_conflict_kinds() for row in (old_row, new_row)
+            ):
+                raise ValueError("取代决策或约束必须使用稳定的 --actor")
             self._mark_superseded(connection, old_id, new_id, agent)
             new = self._row_to_record(new_row)
             if old_id not in new.supersedes:
@@ -1118,6 +1347,7 @@ class MemoryStore:
 
     def forget(self, record_id: str, *, agent: str, reason: str = "") -> MemoryRecord:
         """软删除：文件留在磁盘上作为审计证据。"""
+        agent = checked_actor(agent)
         with self.locked(), self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM records WHERE id = ?", (record_id,)
@@ -1125,6 +1355,8 @@ class MemoryStore:
             if row is None:
                 raise KeyError(record_id)
             record = self._row_to_record(row)
+            if is_unknown_agent(agent) and record.kind in self._topic_conflict_kinds():
+                raise ValueError("撤回决策或约束必须使用稳定的 --actor")
             updated = replace(
                 record, status="forgotten", updated_at=utc_now(),
                 superseded_by=record.superseded_by,
@@ -1138,7 +1370,10 @@ class MemoryStore:
             return updated
 
     def mark_verified(self, record_id: str, *, agent: str) -> MemoryRecord:
-        """刷新 ``verified_at``，并重新记录这条记忆所依赖文件的哈希。"""
+        """人工复核后刷新依赖哈希，并将 needs_review 恢复为 active。"""
+        agent = checked_actor(agent)
+        if is_unknown_agent(agent):
+            raise ValueError("复核记录必须使用稳定的 --actor")
         with self.locked(), self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM records WHERE id = ?", (record_id,)
@@ -1146,8 +1381,13 @@ class MemoryStore:
             if row is None:
                 raise KeyError(record_id)
             record = self._row_to_record(row)
+            if record.status in ("superseded", "forgotten", "archived"):
+                raise ValueError(f"{record_id} 已处于 {record.status}，不能通过复核重新启用")
+            if record.expires_at and record.expires_at <= utc_now():
+                raise ValueError(f"{record_id} 已过期，不能通过复核恢复")
             updated = replace(
                 record,
+                status="active",
                 verified_at=utc_now(),
                 verified_by=agent,
                 updated_at=utc_now(),
@@ -1160,6 +1400,39 @@ class MemoryStore:
             self._event(connection, agent, "verify", record_id, {})
             self._write_projections(connection)
             return updated
+
+    def refresh_review_state(self) -> list[str]:
+        """把代码依赖变化或复核命令超期的 active 记录移入 needs_review。"""
+        changed_ids: list[str] = []
+        with self.locked(), self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM records WHERE status = 'active' "
+                "AND (file_hashes != '{}' OR verify_cmd != '')"
+            ).fetchall()
+            for row in rows:
+                record = self._row_to_record(row)
+                changed_files = self.staleness(record)
+                verify_age = days_since(record.verified_at or record.updated_at)
+                command_stale = bool(record.verify_cmd and verify_age > self._stale_days())
+                if not changed_files and not command_stale:
+                    continue
+                updated = replace(record, status="needs_review", updated_at=utc_now())
+                updated = replace(updated, content_hash=self.content_hash(updated))
+                path = Path(row["path"])
+                atomic_write(path, self.render(updated))
+                self._put_record(connection, updated, path)
+                self._event(connection, "system", "needs_review", record.id,
+                            {"changed_files": changed_files[:20],
+                             "verify_command_stale": command_stale,
+                             "verify_age_days": int(verify_age) if command_stale else None})
+                changed_ids.append(record.id)
+            closed_tasks = [task.id for task in self.list_tasks()
+                            if task.state in ("done", "cancelled")]
+            for task_id in closed_tasks:
+                changed_ids.extend(self._archive_task_handoffs(connection, task_id, "system"))
+            if changed_ids:
+                self._write_projections(connection)
+        return changed_ids
 
     # -- 修改 -------------------------------------------------------------
 
@@ -1179,6 +1452,7 @@ class MemoryStore:
         expires_at: str | None = None,
         verify_cmd: str | None = None,
         source: str | None = None,
+        topic_key: str | None = None,
         allow_sensitive: bool = False,
     ) -> MemoryRecord:
         """原地修改一条记录，保留同一个 id。
@@ -1199,6 +1473,9 @@ class MemoryStore:
             if row is None:
                 raise KeyError(record_id)
             record = self._row_to_record(row)
+            agent = checked_actor(agent)
+            if is_unknown_agent(agent) and record.kind in self._topic_conflict_kinds():
+                raise ValueError("修改决策或约束必须使用稳定的 --actor")
             if record.status in ("superseded", "forgotten"):
                 raise ValueError(
                     f"{record_id} 已处于 {record.status} 状态，不能再改；"
@@ -1245,6 +1522,9 @@ class MemoryStore:
             if source is not None:
                 fields["source"] = source.strip()
                 changed.append("source")
+            if topic_key is not None:
+                fields["topic_key"] = normalise_topic_key(topic_key)
+                changed.append("topic_key")
 
             if not fields:
                 return record
@@ -1253,6 +1533,16 @@ class MemoryStore:
                 raise ValueError("title 和 body 不能为空")
             if record.kind == "constraint" and not fields.get("source", record.source):
                 raise ValueError("constraint 必须保留 source")
+            if "scope" in fields:
+                fields["scope"] = self.validate_scope(fields["scope"], for_write=True)
+            conflicts = self._topic_conflicts(
+                connection, scope=fields.get("scope", record.scope),
+                topic_key=fields.get("topic_key", record.topic_key),
+                ignore_ids=(record.id,),
+            )
+            if conflicts and record.kind in self._topic_conflict_kinds():
+                ids = ", ".join(item.id for item in conflicts)
+                raise ValueError(f"主题键已有其他未结束结论：{ids}。请用 remember --supersedes 写新记录")
             self._check_sensitive(
                 fields.get("title", record.title), fields.get("body", record.body),
                 fields.get("source", record.source), fields.get("verify_cmd", record.verify_cmd),
@@ -1358,10 +1648,24 @@ class MemoryStore:
         clauses = ["status IN (" + ",".join("?" for _ in statuses) + ")"]
         params: list[Any] = list(statuses)
         if scope:
-            scope = normalise_scope(scope)
+            scope = self.validate_scope(scope)
             if scope != "project":
-                clauses.append("(scope = 'project' OR scope = ? OR scope LIKE ?)")
-                params.extend([scope, f"{scope}/%"])
+                descendants = {scope}
+                scopes = self.scope_registry()["scopes"]
+                changed = True
+                while changed:
+                    changed = False
+                    for name, setting in scopes.items():
+                        if name not in descendants and setting.get("parent") in descendants:
+                            descendants.add(name)
+                            changed = True
+                scope_clauses = ["scope = 'project'"]
+                scope_params: list[str] = []
+                for name in sorted(descendants):
+                    scope_clauses.extend(["scope = ?", "scope LIKE ?"])
+                    scope_params.extend([name, f"{name}/%"])
+                clauses.append("(" + " OR ".join(scope_clauses) + ")")
+                params.extend(scope_params)
         if kinds:
             if any(kind not in KINDS for kind in kinds):
                 raise ValueError("kind 过滤条件非法")
@@ -1388,6 +1692,7 @@ class MemoryStore:
         limit: int = 20,
         include_expired: bool = False,
         include_superseded: bool = False,
+        _refresh: bool = True,
     ) -> list[MemoryRecord]:
         """按 相关度 × 重要性 × 近因 排序。
 
@@ -1396,6 +1701,8 @@ class MemoryStore:
         """
         if not 1 <= limit <= 500:
             raise ValueError("limit 必须在 1 到 500 之间")
+        if _refresh:
+            self.refresh_review_state()
         statuses = ("active", "superseded") if include_superseded else ("active",)
         with self._connect() as connection:
             records = self._candidates(
@@ -1472,6 +1779,7 @@ class MemoryStore:
         kinds: Sequence[str] = (),
         limit: int = 20,
         include_expired: bool = False,
+        _refresh: bool = True,
     ) -> list[tuple[MemoryRecord, dict[str, Any]]]:
         """和 ``search`` 一样，但把分数拆解一起返回。
 
@@ -1480,6 +1788,8 @@ class MemoryStore:
         """
         if not 1 <= limit <= 500:
             raise ValueError("limit 必须在 1 到 500 之间")
+        if _refresh:
+            self.refresh_review_state()
         with self._connect() as connection:
             records = self._candidates(
                 connection, scope=scope, kinds=kinds, include_expired=include_expired,
@@ -1511,7 +1821,8 @@ class MemoryStore:
                 )
             except ValueError:
                 age_hours = 0.0
-        recency = 0.5 ** (age_hours / RECENCY_HALF_LIFE_HOURS)
+        half_life = KIND_RECENCY_HALF_LIFE_HOURS.get(record.kind, RECENCY_HALF_LIFE_HOURS)
+        recency = 0.5 ** (age_hours / half_life)
         importance = max(0.0, min(1.0, record.importance))
         reasons: list[str] = []
         if recency >= 0.5:
@@ -1607,6 +1918,12 @@ class MemoryStore:
         各类有候选条数上限；预算可能截断任何一类，置顶也不例外。
         """
         budget = budget or int(self.config().get("context_budget", DEFAULT_CONTEXT_BUDGET))
+        self.refresh_review_state()
+        registry = self.scope_registry()
+        if not scope and registry["enforced"]:
+            scope = registry["default"]
+        if scope:
+            scope = self.validate_scope(scope)
         constraint_cap = max(400, int(budget * 0.40))
 
         blocks: list[str] = [
@@ -1617,7 +1934,7 @@ class MemoryStore:
             "> 发现记忆过时，用 `remember --supersedes <id>` 更正，不要直接无视。\n",
         ]
 
-        constraints = self.search("", kinds=("constraint",), scope=scope, limit=50)
+        constraints = self.search("", kinds=("constraint",), scope=scope, limit=50, _refresh=False)
         if constraints:
             chunk: list[str] = ["\n## 必须遵守的约束\n"]
             used = 0
@@ -1641,7 +1958,7 @@ class MemoryStore:
         # 置顶优先于普通记忆，最多 5 条，仍可能被预算截断。
         # 用它放「这个项目最容易踩的那条坑」，而不是所有重要记录都置顶。
         pinned = [
-            record for record in self.search("", scope=scope, limit=200)
+            record for record in self.search("", scope=scope, limit=200, _refresh=False)
             if record.pinned and record.kind != "constraint"
         ]
         if pinned:
@@ -1651,23 +1968,46 @@ class MemoryStore:
             blocks.append("".join(chunk))
 
         live = [task for task in self.list_tasks()
-                if task.state in ("active", "in_progress", "blocked", "pending")]
+                if task.state in ("active", "in_progress", "blocked", "pending")
+                and self._task_in_scope(task, scope)]
         if live:
             chunk = ["\n## 进行中的任务\n"]
             for task in live[:6]:
-                line = f"- `{task.id}` [{task.state}] {task.title}"
+                expired_lease = bool(task.lease_until and task.lease_until <= utc_now())
+                display_state = "needs_claim" if task.state == "in_progress" and expired_lease else task.state
+                line = f"- `{task.id}` [{display_state}] {task.title}"
                 if task.next_action:
                     line += f" — 下一步：{compact(task.next_action, 160)}"
                 if task.blocked_reason:
                     line += f" — 阻塞：{compact(task.blocked_reason, 160)}"
+                if expired_lease:
+                    line += " — 租约已过期，可重新领取"
                 chunk.append(line + "\n")
             blocks.append("".join(chunk))
 
-        questions = self.search("", kinds=("question",), scope=scope, limit=8)
+        questions = self.search("", kinds=("question",), scope=scope, limit=8, _refresh=False)
         if questions:
             chunk = ["\n## 待决问题\n"]
             for record in questions:
                 chunk.append(f"- `{record.id}` **{record.title}** — {snippet(record.body, 160)}\n")
+            blocks.append("".join(chunk))
+
+        with self._connect() as connection:
+            review_rows = connection.execute(
+                "SELECT * FROM records WHERE status = 'needs_review' ORDER BY updated_at DESC LIMIT 8"
+            ).fetchall()
+        review_records = [self._row_to_record(row) for row in review_rows]
+        review_records = [record for record in review_records
+                          if not scope or scope == "project" or record.scope == "project"
+                          or record.scope == scope or record.scope.startswith(scope + "/")]
+        if review_records:
+            chunk = ["\n## 需要人工复核（不会作为有效结论使用）\n"]
+            for record in review_records:
+                changed = self.staleness(record)
+                reason = ", ".join(changed[:3]) if changed else (
+                    f"复核超期，建议检查 `{record.verify_cmd}`" if record.verify_cmd else "需要人工复核"
+                )
+                chunk.append(f"- `{record.id}` **{record.title}** — {reason}\n")
             blocks.append("".join(chunk))
 
         if include_handoffs:
@@ -1679,8 +2019,8 @@ class MemoryStore:
                 )
 
         records = (
-            self.search(query, scope=scope, limit=40) if query
-            else self.search("", scope=scope, limit=12)
+            self.search(query, scope=scope, limit=40, _refresh=False) if query
+            else self.search("", scope=scope, limit=12, _refresh=False)
         )
         records = [record for record in records
                    if record.kind not in ("constraint", "handoff") and not record.pinned]
@@ -1722,6 +2062,23 @@ class MemoryStore:
 
     # -- 任务与租约 -------------------------------------------------------------
 
+    def _task_in_scope(self, task: Task, scope: str) -> bool:
+        if not scope or scope == "project":
+            return True
+        task_scope = normalise_scope(getattr(task, "scope", "project"))
+        if task_scope == "project" or task_scope == scope or task_scope.startswith(scope + "/"):
+            return True
+        scopes = self.scope_registry()["scopes"]
+        descendants = {scope}
+        changed = True
+        while changed:
+            changed = False
+            for name, setting in scopes.items():
+                if name not in descendants and setting.get("parent") in descendants:
+                    descendants.add(name)
+                    changed = True
+        return task_scope in descendants
+
     def _task_path(self, task_id: str) -> Path:
         if not _SAFE_ID.fullmatch(task_id):
             raise ValueError(f"非法的任务 id：{task_id!r}")
@@ -1732,6 +2089,13 @@ class MemoryStore:
         self._check_sensitive(task.id, task.title, task.goal, task.owner or "",
                               task.summary, task.next_action, task.blocked_reason)
         atomic_write(self._task_path(task.id), json.dumps(task.as_dict(), ensure_ascii=False, indent=2) + "\n")
+
+    @staticmethod
+    def _require_named_agent(agent: str) -> str:
+        checked = checked_actor(agent)
+        if is_unknown_agent(checked):
+            raise ValueError("任务和交接操作必须使用稳定的 --actor，不能使用 unknown-agent")
+        return checked
 
     def get_task(self, task_id: str) -> Task:
         path = self._task_path(task_id)
@@ -1753,9 +2117,12 @@ class MemoryStore:
         return tasks
 
     def task_start(self, *, task_id: str, title: str, goal: str,
-                   agent: str, next_action: str = "") -> Task:
+                   agent: str, next_action: str = "", scope: str = "project",
+                   client: str = "", session_id: str = "") -> Task:
         if not title.strip() or not goal.strip():
             raise ValueError("title 和 goal 都是必填的")
+        agent = self._require_named_agent(agent)
+        scope = self.validate_scope(scope, for_write=True)
         now = utc_now()
         with self.locked():
             path = self._task_path(task_id)
@@ -1770,6 +2137,9 @@ class MemoryStore:
                 ).isoformat(timespec="seconds"),
                 next_action=next_action.strip(), blocked_reason="",
                 created_at=now, updated_at=now,
+                scope=scope,
+                client=agent_key(client.strip()) if client.strip() else "",
+                session_id=checked_session_id(session_id),
             )
             self._write_task(task)
             with self._connect() as connection:
@@ -1780,9 +2150,18 @@ class MemoryStore:
     def task_update(self, task_id: str, *, agent: str, summary: str | None = None,
                     next_action: str | None = None, state: str | None = None,
                     blocked_reason: str | None = None,
-                    lease_minutes: int | None = None) -> Task:
+                    lease_minutes: int | None = None,
+                    expected_revision: int | None = None,
+                    takeover: bool = False,
+                    client: str = "", session_id: str = "") -> Task:
+        agent = self._require_named_agent(agent)
         with self.locked():
             task = self.get_task(task_id)
+            if expected_revision is not None and task.revision != expected_revision:
+                raise ValueError(f"任务版本已变化：当前 revision={task.revision}，提交的是 {expected_revision}。请重新读取任务后再更新")
+            if (expected_revision is None and task.session_id and session_id.strip()
+                    and task.session_id != session_id.strip()):
+                raise ValueError("任务来自其他会话，请先 task-claim 并使用返回的 revision 更新，避免覆盖另一会话的进展")
             if state and state not in ("pending", "active", "in_progress", "blocked", "done", "cancelled"):
                 raise ValueError("任务状态非法")
             if summary is not None:
@@ -1791,26 +2170,49 @@ class MemoryStore:
                 task.next_action = next_action.strip()
             if blocked_reason is not None:
                 task.blocked_reason = blocked_reason.strip()
+            previous_owner = task.owner
+            active_lease = bool(task.lease_until and task.lease_until > utc_now())
+            if task.owner and task.owner != agent:
+                if active_lease:
+                    raise PermissionError(f"任务由 {task.owner} 持有租约到 {task.lease_until}，不能直接更新")
+                if not takeover:
+                    raise PermissionError("任务 owner 的租约已过期，请先 task-claim 或显式 --takeover")
+                task.owner = agent
+                task.lease_until = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(timespec="seconds")
+            elif not task.owner:
+                task.owner = agent
             if state is not None:
                 task.state = state
+            if task.state in ("done", "cancelled"):
+                task.lease_until = None
             if lease_minutes is not None:
                 task.lease_until = (
                     datetime.now(timezone.utc) + timedelta(minutes=lease_minutes)
                 ).isoformat(timespec="seconds")
-                task.owner = agent.strip()
+                task.owner = agent
+            if client.strip():
+                task.client = agent_key(client.strip())
+            if session_id.strip():
+                task.session_id = checked_session_id(session_id)
             task.updated_at = utc_now()
             task.revision += 1
             self._write_task(task)
             with self._connect() as connection:
-                self._event(connection, agent, "task.update", task_id,
-                            {"state": task.state, "next_action": task.next_action})
+                action = "task.takeover" if previous_owner and previous_owner != agent else "task.update"
+                self._event(connection, agent, action, task_id,
+                            {"state": task.state, "next_action": task.next_action,
+                             "previous_owner": previous_owner, "revision": task.revision})
+                if task.state in ("done", "cancelled"):
+                    self._archive_task_handoffs(connection, task_id, agent)
                 self._write_projections(connection)
             return task
 
-    def task_claim(self, task_id: str, *, agent: str, lease_minutes: int = 30) -> Task:
+    def task_claim(self, task_id: str, *, agent: str, lease_minutes: int = 30,
+                   client: str = "", session_id: str = "") -> Task:
         """原子地领取任务租约，避免两个 agent 同时做同一件事。"""
         if not 1 <= lease_minutes <= 1440:
             raise ValueError("lease_minutes 必须在 1 到 1440 之间")
+        agent = self._require_named_agent(agent)
         with self.locked():
             task = self.get_task(task_id)
             if task.state in ("done", "cancelled"):
@@ -1826,38 +2228,74 @@ class MemoryStore:
                     f"任务被 {task.owner} 租用到 {task.lease_until}；"
                     f"等租约过期，或让对方先 task-release"
                 )
-            task.owner = agent.strip()
+            previous_owner = task.owner
+            task.owner = agent
             task.state = "in_progress"
             task.lease_until = (
                 datetime.now(timezone.utc) + timedelta(minutes=lease_minutes)
             ).isoformat(timespec="seconds")
+            if client.strip():
+                task.client = agent_key(client.strip())
+            if session_id.strip():
+                task.session_id = checked_session_id(session_id)
             task.updated_at = utc_now()
             task.revision += 1
             self._write_task(task)
             with self._connect() as connection:
-                self._event(connection, agent, "task.claim", task_id,
-                            {"lease_until": task.lease_until})
+                action = "task.takeover" if previous_owner and previous_owner != agent else "task.claim"
+                self._event(connection, agent, action, task_id,
+                            {"lease_until": task.lease_until, "previous_owner": previous_owner,
+                             "revision": task.revision})
                 self._write_projections(connection)
             return task
 
     def task_release(self, task_id: str, *, agent: str,
-                     state: str = "pending") -> Task:
+                     state: str = "pending", client: str = "",
+                     session_id: str = "") -> Task:
+        agent = self._require_named_agent(agent)
         with self.locked():
             task = self.get_task(task_id)
             if task.owner and task.owner != agent:
                 raise PermissionError("只有当前持有者才能释放任务")
+            if task.session_id and session_id.strip() and task.session_id != session_id.strip():
+                raise PermissionError("任务属于其他会话，请先 task-claim 后再释放")
             if state not in ("pending", "done", "cancelled", "active"):
                 raise ValueError("释放后的状态非法")
             task.owner = None
             task.lease_until = None
             task.state = state
+            if client.strip():
+                task.client = agent_key(client.strip())
+            if session_id.strip():
+                task.session_id = checked_session_id(session_id)
             task.updated_at = utc_now()
             task.revision += 1
             self._write_task(task)
             with self._connect() as connection:
                 self._event(connection, agent, "task.release", task_id, {"state": state})
+                if state in ("done", "cancelled"):
+                    self._archive_task_handoffs(connection, task_id, agent)
                 self._write_projections(connection)
             return task
+
+    def _archive_task_handoffs(self, connection: sqlite3.Connection, task_id: str,
+                               agent: str) -> list[str]:
+        rows = connection.execute(
+            "SELECT * FROM records WHERE kind = 'handoff' AND task_id = ? AND status = 'active'",
+            (task_id,),
+        ).fetchall()
+        archived: list[str] = []
+        for row in rows:
+            record = self._row_to_record(row)
+            updated = replace(record, status="archived", updated_at=utc_now())
+            updated = replace(updated, content_hash=self.content_hash(updated))
+            path = Path(row["path"])
+            atomic_write(path, self.render(updated))
+            self._put_record(connection, updated, path)
+            self._event(connection, agent, "handoff.archive", record.id,
+                        {"task_id": task_id, "reason": "task closed"})
+            archived.append(record.id)
+        return archived
 
     # -- 交接 -----------------------------------------------------------
 
@@ -1877,6 +2315,8 @@ class MemoryStore:
         open_questions: Iterable[str] = (),
         scope: str = "project",
         source: str = "",
+        client: str = "",
+        session_id: str = "",
         allow_sensitive: bool = False,
     ) -> MemoryRecord:
         """写下下一个 agent 接手时要用的交接物。
@@ -1899,6 +2339,16 @@ class MemoryStore:
             f"## {heading}\n" + ("\n".join(f"- {item}" for item in values if str(item).strip()) or "- 无")
             for heading, values in sections
         )
+        agent = self._require_named_agent(agent)
+        task = self.get_task(task_id)
+        if task.state in ("done", "cancelled"):
+            raise ValueError(f"任务已处于 {task.state}，不能再创建有效交接")
+        if task.owner and task.owner != agent:
+            raise PermissionError("只有当前任务 owner 可以写交接，请先 task-claim")
+        if task.session_id and session_id.strip() and task.session_id != session_id.strip():
+            raise PermissionError("任务属于其他会话，请先 task-claim 后再交接")
+        if scope == "project" and getattr(task, "scope", "project") != "project":
+            scope = task.scope
         return self.remember(
             kind="handoff",
             scope=scope,
@@ -1909,17 +2359,21 @@ class MemoryStore:
             tags=("handoff", _slug(to_agent, "any")),
             importance=0.9,
             task_id=task_id,
+            client=client, session_id=session_id,
             allow_sensitive=allow_sensitive,
         )
 
-    def latest_handoff(self, task_id: str = "", *, open_only: bool = False) -> MemoryRecord | None:
+    def latest_handoff(self, task_id: str = "", *, open_only: bool = True,
+                       include_archived: bool = False) -> MemoryRecord | None:
         """取最新的一条交接。用 SQLite 的 rowid 而不是时间戳排序。
 
         同一秒内可以写多条交接，时间戳会打平；rowid 反映真实插入顺序。
         ``open_only=True`` 时只看仍未结束的任务——已完成任务的交接
         对新会话是误导。
         """
-        clause = "kind = 'handoff' AND status = 'active' AND (expires_at IS NULL OR expires_at > ?)"
+        include_archived = include_archived or bool(task_id and not open_only)
+        statuses = "'active', 'archived'" if include_archived else "'active'"
+        clause = f"kind = 'handoff' AND status IN ({statuses}) AND (expires_at IS NULL OR expires_at > ?)"
         params: list[Any] = [utc_now()]
         if task_id:
             clause += " AND task_id = ?"
@@ -1986,11 +2440,15 @@ class MemoryStore:
         lines.append("\n## 任务\n")
         if live:
             for task in live[:5]:
-                line = f"- `{task.id}` [{task.state}] {task.title}"
+                expired_lease = bool(task.lease_until and task.lease_until <= utc_now())
+                display_state = "needs_claim" if task.state == "in_progress" and expired_lease else task.state
+                line = f"- `{task.id}` [{display_state}] {task.title}"
                 if task.next_action:
                     line += f" → {compact(task.next_action, 120)}"
                 if task.blocked_reason:
                     line += f" ⛔ {compact(task.blocked_reason, 100)}"
+                if expired_lease:
+                    line += " — 租约已过期，可重新领取"
                 lines.append(line + "\n")
         else:
             lines.append("- 无活动任务。开始新工作先运行 `task-start`。\n")
@@ -2115,6 +2573,8 @@ class MemoryStore:
                 lines.append(f"  - 目标：{compact(task.goal, 200)}\n")
                 if task.owner:
                     lines.append(f"  - 负责：{task.owner}\n")
+                if task.lease_until and task.lease_until <= utc_now():
+                    lines.append("  - 租约：已过期，可由其他 Agent 重新领取\n")
                 if task.next_action:
                     lines.append(f"  - 下一步：{compact(task.next_action, 200)}\n")
                 if task.blocked_reason:
@@ -2152,6 +2612,7 @@ class MemoryStore:
             "project_root": str(self.root),
             "counts": {
                 "active_records": len(self._active(records)),
+                "needs_review_records": sum(record.status == "needs_review" for record in records),
                 "tasks": len(tasks),
             },
             "tasks": [task.as_dict() for task in tasks],
@@ -2208,7 +2669,9 @@ class MemoryStore:
 
     def verify(self) -> dict[str, Any]:
         """报出存储可能「悄悄出错」的每一种情况。"""
+        self.refresh_review_state()
         problems: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = []
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM records").fetchall()
         indexed = {row["id"]: row for row in rows}
@@ -2241,6 +2704,14 @@ class MemoryStore:
                 for changed in self.staleness(record):
                     problems.append({"kind": "stale_reference", "id": record_id,
                                      "detail": f"check this memory again: {changed}"})
+            elif record.status == "needs_review":
+                changed = self.staleness(record)
+                detail = "已移出有效检索，需要人工复核后运行 verify-record"
+                if changed:
+                    detail += f"：{', '.join(changed[:5])}"
+                elif record.verify_cmd:
+                    detail += f"；建议先执行：{record.verify_cmd}"
+                problems.append({"kind": "needs_review", "id": record_id, "detail": detail})
             if record.superseded_by and record.superseded_by not in on_disk:
                 problems.append({"kind": "dangling_supersede", "id": record_id,
                                  "detail": f"superseded_by {record.superseded_by} does not exist"})
@@ -2248,6 +2719,13 @@ class MemoryStore:
                 problems.append({"kind": "expired_active", "id": record_id,
                                  "detail": "已过期但仍生效；运行 `gc` 归档"})
             # 带复核命令的记忆，太久没跑就该提醒——这正是它存在的意义。
+            if record.status in ("active", "needs_review") and is_unknown_agent(record.agent):
+                warnings.append({"kind": "unknown_agent", "id": record_id,
+                                 "detail": "来源身份为 unknown-agent；后续决策和约束须使用稳定 --actor"})
+            if (record.status in ("active", "needs_review")
+                    and record.kind in self._topic_conflict_kinds() and not record.topic_key):
+                warnings.append({"kind": "missing_topic_key", "id": record_id,
+                                 "detail": "决策或约束没有稳定主题键，系统不能检测异名结论冲突"})
             if record.status == "active" and record.verify_cmd:
                 age = days_since(record.verified_at or record.updated_at)
                 if age > self._stale_days():
@@ -2276,6 +2754,33 @@ class MemoryStore:
                               f"{', '.join(ids)}；确认是否互相矛盾，必要时 supersede",
                 })
 
+        by_topic: dict[tuple[str, str], list[MemoryRecord]] = {}
+        for path in on_disk.values():
+            try:
+                record = self.parse(path)
+            except (OSError, ValueError, KeyError):
+                continue
+            if (record.topic_key and record.kind in self._topic_conflict_kinds()
+                    and record.status in ("active", "needs_review")):
+                by_topic.setdefault((record.scope, record.topic_key), []).append(record)
+        for (scope, topic_key), records in by_topic.items():
+            if len(records) > 1:
+                problems.append({"kind": "conflicting_topic", "id": records[0].id,
+                                 "detail": f"主题 {topic_key!r}（{scope}）存在多条未结束结论："
+                                           f"{', '.join(record.id for record in records)}；请用 supersedes 裁决"})
+        registry = self.scope_registry()
+        if registry["enforced"]:
+            for path in on_disk.values():
+                try:
+                    record = self.parse(path)
+                except (OSError, ValueError, KeyError):
+                    continue
+                registered = registry["scopes"]
+                if record.status in ("active", "needs_review") and record.scope not in registered \
+                        and not any(record.scope.startswith(name + "/") for name in registered):
+                    warnings.append({"kind": "unregistered_scope", "id": record.id,
+                                     "detail": f"记录作用域 {record.scope!r} 尚未登记"})
+
         for task in self.list_tasks():
             if task.state == "in_progress" and task.lease_until and task.lease_until <= utc_now():
                 problems.append({"kind": "expired_lease", "id": task.id,
@@ -2286,7 +2791,17 @@ class MemoryStore:
             "records": len(on_disk),
             "tasks": len(self.list_tasks()),
             "problems": problems,
+            "warnings": warnings,
+            "review_queue": sum(1 for path in on_disk.values()
+                                if self._safe_record_status(path) == "needs_review"),
         }
+
+    @staticmethod
+    def _safe_record_status(path: Path) -> str:
+        try:
+            return MemoryStore.parse(path).status
+        except (OSError, ValueError, KeyError, TypeError):
+            return ""
 
     def doctor(self) -> dict[str, Any]:
         config = self.config()
@@ -2360,6 +2875,40 @@ class MemoryStore:
                 self._event(connection, "system", "gc", "archive", {"moved": moved})
             self._write_projections(connection)
         return {"archived" if archive else "archivable": moved}
+
+    def maintenance(self, *, days: int = 90) -> dict[str, Any]:
+        """汇总需要人工处理的记忆、任务和作用域问题。"""
+        verification = self.verify()
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM records").fetchall()
+        records = [self._row_to_record(row) for row in rows]
+        tasks = self.list_tasks()
+        expired_leases = [task.id for task in tasks
+                          if task.state == "in_progress" and task.lease_until
+                          and task.lease_until <= utc_now()]
+        unknown = [record.id for record in records if is_unknown_agent(record.agent)]
+        by_kind: dict[str, int] = {}
+        by_scope: dict[str, int] = {}
+        for record in records:
+            by_kind[record.kind] = by_kind.get(record.kind, 0) + 1
+            by_scope[record.scope] = by_scope.get(record.scope, 0) + 1
+        return {
+            "verify": verification,
+            "archivable": self.gc(archive=False, days=days)["archivable"],
+            "counts": {
+                "records": len(records),
+                "active": sum(record.status == "active" for record in records),
+                "needs_review": sum(record.status == "needs_review" for record in records),
+                "handoff": sum(record.kind == "handoff" for record in records),
+                "unknown_agent": len(unknown),
+                "expired_leases": len(expired_leases),
+            },
+            "by_kind": by_kind,
+            "by_scope": by_scope,
+            "unknown_agent_ids": unknown[:100],
+            "expired_lease_task_ids": expired_leases,
+            "scope_registry": self.scope_registry(),
+        }
 
     def export(self) -> dict[str, Any]:
         """导出全部事实，用于备份或迁移到另一个项目。"""
@@ -2440,6 +2989,12 @@ PROTOCOL_MD = """# 跨 Agent 项目记忆协议
 这套记忆的目标只有一个：**换一个 agent、换一个模型、换一个会话，工作能直接接上**，
 不需要重新摸索项目、不需要用户再解释一遍。
 
+记忆访问需要用户允许且项目/Agent 开关开启。用户要求本次不读记忆或访问暂停时，
+跳过本协议中所有记忆读取、写入、任务租约和交接步骤，不直接打开记忆投影。
+本机控制台运行 `python .agent-memory/memory.py dashboard`。只隔离新启动进程时设置
+`PROJECT_MEMORY_MODE=off`。下面的记忆命令在子命令前加上当前宿主的 `--client` 参数，
+`--actor` 单独标识任务负责人。收到暂停提示就结束记忆流程。
+
 ## 三层结构
 
 | 层 | 位置 | 谁能改 | 作用 |
@@ -2457,18 +3012,19 @@ PROTOCOL_MD = """# 跨 Agent 项目记忆协议
 用户要求本次无记忆、进程设置 `PROJECT_MEMORY_MODE=off` 或访问暂停时，跳过全部记忆读写、租约和交接。禁止通过管理页、投影或记录文件获取记忆。
 下文命令在子命令前加上当前宿主的 `--client` 参数，例如 `python memory.py --client codex now`。`--actor` 单独标识任务负责人。
 
-1. 运行 `python .agent-memory/memory.py now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
-2. 运行 `python .agent-memory/memory.py context "<你接下来要做的事>"`。
+1. 运行 `python .agent-memory/memory.py --client codex now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
+2. 运行 `python .agent-memory/memory.py --client codex context "<你接下来要做的事>"`。
    它会按「约束 → 任务 → 最近交接 → 相关记忆」的顺序，在字符预算内给你上下文。
 3. 如果要多 agent 并行，先 `task-claim <id> --lease-minutes 30` 领租约。
-4. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
+4. `decision` / `constraint` 使用稳定 `--actor` 和 `--topic-key`。同一作用域、同一主题已有未结束结论时，必须通过 `--supersedes` 明确取代。
+5. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
    发现记忆过时时，用一条新记录 `supersede` 旧记录，而不是无视它。
 
 ## 收工协议（记忆访问开启时）
 
 1. 有新结论 → `remember`，别只留在对话里。
-2. 有任务 → `task-update --summary --next`。
-3. **切换 agent 前必须** `handoff`。
+2. 有任务 → 读取当前任务 revision，再使用 `task-update --revision <revision> --summary --next`。
+3. 切换 agent 或结束工作时，使用 `handoff` 写交接。
 
 ```bash
 python .agent-memory/memory.py handoff \
@@ -2483,6 +3039,7 @@ python .agent-memory/memory.py handoff \
 ```
 
 `--tried-failed` 是最有价值的一个字段：它让下一个 agent 不再走一遍死路。
+任务关闭或取消时，关联交接自动退出默认检索；`resume <task-id>` 仍可回看。
 
 ## 记录类型
 
@@ -2566,8 +3123,12 @@ python .agent-memory/memory.py history <id>
   哈希覆盖不到的东西。
 - **置顶**（`--pinned`）：普通记录之前展示，仍受候选、条数和字符预算约束。
 
-`verify` 只检查结构/哈希/依赖/租约，不验证事实真伪，也不自动执行 `verify_cmd`。
-人工确认仍成立后运行 `verify-record <id>`，只更新复核时间和依赖哈希。
+依赖文件变化或复核命令超期后，记录会退出有效检索和上下文，进入 `needs_review` 维护队列。
+人工确认仍成立后运行 `verify-record <id>`，刷新哈希和复核时间并恢复有效。该命令不会运行 `verify_cmd`。
+
+任务更新会检查 owner 和 revision。跨会话继续时先 `task-claim`，再使用返回的 revision 执行
+`task-update --revision`。过期 owner 需要显式接管。`scope-add` 可以登记作用域并启用白名单，
+`maintenance` 汇总待复核、主题冲突、匿名来源、过期租约和可归档项。
 
 ## 移除：永不物理删除
 
@@ -2634,6 +3195,9 @@ python .agent-memory/memory.py index
 python .agent-memory/memory.py verify
 python .agent-memory/memory.py doctor
 python .agent-memory/memory.py gc [--apply]
+python .agent-memory/memory.py maintenance
+python .agent-memory/memory.py scopes
+python .agent-memory/memory.py scope-add backend --parent project --label "后端" --enforce
 ```
 
 全局参数 `--actor <agent-id>` 和 `--project-root <path>` 放在子命令之前。
@@ -2643,9 +3207,8 @@ Windows 上也可以直接用根目录的 `agent-memory.cmd` 代替
 
 ## 并发
 
-遵守本工具的写入走文件锁与原子替换；这不是跨文件事务或外部编辑保护。
-租约只协调 task-claim，不锁业务代码，也不阻止外部程序修改文件；task-update
-并非所有权强制门禁。过期后其他 agent 可以接管，交接应主动 task-release。
+两个 agent 同时写不会互相覆盖：写入走文件锁和原子替换，任务有租约与 revision 门禁。
+租约过期后其他 agent 可以接管，交接应主动 task-release。工具不锁业务代码，也不阻止外部程序修改文件。
 """
 
 
@@ -2678,6 +3241,9 @@ POLICY_MD = """# 记忆准入策略
 `gc` 默认只预览，`gc --apply` 搬迁被取代、forgotten、过期、或 90 天未动的 note。
 活跃且未过期的 constraint/decision 不因年龄归档；失效记录仍可能归档。
 archive/events/versions 是独立材料，备份 records 不能替代备份它们。
+
+`needs_review` 记录由依赖变化或复核超期触发，默认不进入检索。`decision` 和 `constraint`
+应使用稳定 `topic_key`，匿名来源不能写入这两类结论。作用域白名单启用后，未登记作用域不能写入。
 
 ## 安全和能力边界
 
@@ -2722,7 +3288,9 @@ MCP 可直接启动 `.agent-memory/mcp_server.py`；init/install 合并项目 `.
 | PROTOCOL.md / POLICY.md | 使用协议与准入策略 |
 
 预算按字符、不是 token。context 另有候选和展示条数限制，置顶/约束仍可能省略。
-verify 只查完整性与失效线索，不验证事实或自动执行 verify_cmd。history 不提供 rollback。
+依赖文件变化或复核命令超期会把记录移到 `needs_review`，人工确认后运行 `verify-record <id>` 才恢复检索。
+decision/constraint 使用稳定 `topic_key` 处理同主题冲突。任务更新有 owner、session 和 revision 门禁，跨会话先 claim。
+`maintenance` 和控制台维护队列只汇总问题，不自动改写记忆。history 不提供 rollback。
 记录索引可重建，但 events/archive/versions 不能从 records 恢复，须独立备份。
 本地存储不等于离线模型：hook/MCP 内容可能进入云模型上下文。敏感信息正则不是安全保证。
 warn 默认只提示；ask 策略可阻止写入，记录路径可在用户确认后显式 allow-sensitive；
@@ -2977,6 +3545,11 @@ def scaffold(project_root: Path, actor: str,
             "schema": SCHEMA_VERSION, "context_budget": DEFAULT_CONTEXT_BUDGET,
             "now_budget": DEFAULT_NOW_BUDGET, "archive_after_days": 90,
             "sensitive_policy": DEFAULT_SENSITIVE_POLICY, "agents": {},
+            "scope_registry": {
+                "enforced": False,
+                "default": "project",
+                "scopes": {"project": {"label": "项目全局", "parent": ""}},
+            },
         }) + "\n")
     atomic_write(manifest_path, _json(manifest) + "\n")
     store = MemoryStore(project_root)
@@ -3004,10 +3577,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--project-root", default=None,
                         help="项目根目录（默认取 .agent-memory 的父目录）")
-    parser.add_argument("--actor", default=os.environ.get("AGENT_NAME", "unknown-agent"),
+    parser.add_argument("--actor", default=os.environ.get("AGENT_NAME", ""),
                         help="谁在调用；每次写入都会记录在案")
     parser.add_argument("--client", dest="memory_client", default="",
                         help="匹配记忆开关的客户端名称，与 --actor 租约身份分开")
+    parser.add_argument("--session-id", default=os.environ.get("PROJECT_MEMORY_SESSION_ID", ""),
+                        help="当前会话标识；不传时从宿主环境读取")
     sub = parser.add_subparsers(dest="command", required=True)
 
     init_cmd = sub.add_parser("init", help="生成配置和选定客户端入口文件")
@@ -3027,6 +3602,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("index", help="从 records/ 重建索引和投影")
     sub.add_parser("now", help="打印每个 agent 开工先读的热卡片")
     sub.add_parser("tasks", help="列出任务")
+    sub.add_parser("scopes", help="列出登记的作用域")
+    scope_add = sub.add_parser("scope-add", help="登记作用域并可启用白名单校验")
+    scope_add.add_argument("id")
+    scope_add.add_argument("--parent", default="")
+    scope_add.add_argument("--label", default="")
+    scope_add.add_argument("--description", default="")
+    scope_add.add_argument("--default", action="store_true", dest="is_default")
+    scope_mode = scope_add.add_mutually_exclusive_group()
+    scope_mode.add_argument("--enforce", action="store_true", help="启用作用域白名单")
+    scope_mode.add_argument("--permissive", action="store_true", help="暂时关闭作用域白名单")
 
     ctx = sub.add_parser("context", help="打印可直接塞进提示词的上下文")
     ctx.add_argument("query", nargs="?", default="")
@@ -3076,6 +3661,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="一条可以重新确认真伪的命令，例如 grep -n '端口' src/config.py")
     remember.add_argument("--pinned", action="store_true",
                           help="置顶优先展示，仍受候选、条数和字符预算限制")
+    remember.add_argument("--topic-key", default="",
+                          help="decision/constraint 稳定主题键，同主题新结论须明确 supersede")
     remember.add_argument("--allow-sensitive", action="store_true",
                           help="用户已明确同意后，允许写入疑似敏感内容")
     remember.add_argument("--json", action="store_true")
@@ -3115,6 +3702,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--expires-at")
     update.add_argument("--verify-cmd")
     update.add_argument("--source")
+    update.add_argument("--topic-key")
     update.add_argument("--reason", default="", help="改动原因，写进审计日志与版本文件名")
     update.add_argument("--allow-sensitive", action="store_true")
     update.add_argument("--json", action="store_true")
@@ -3129,12 +3717,15 @@ def build_parser() -> argparse.ArgumentParser:
     gc = sub.add_parser("gc", help="归档被取代/过期/长期未动的记录")
     gc.add_argument("--apply", action="store_true", help="真正移动文件（默认只预览）")
     gc.add_argument("--days", type=int, default=90)
+    maintenance = sub.add_parser("maintenance", help="汇总需人工复核的问题")
+    maintenance.add_argument("--days", type=int, default=90)
 
     task_start = sub.add_parser("task-start", help="新建并持有任务")
     task_start.add_argument("--id", required=True)
     task_start.add_argument("--title", required=True)
     task_start.add_argument("--goal", required=True)
     task_start.add_argument("--next", default="", dest="next_action")
+    task_start.add_argument("--scope", default="project")
 
     task_update = sub.add_parser("task-update", help="更新任务进展")
     task_update.add_argument("id")
@@ -3142,6 +3733,9 @@ def build_parser() -> argparse.ArgumentParser:
     task_update.add_argument("--next")
     task_update.add_argument("--state")
     task_update.add_argument("--blocker")
+    task_update.add_argument("--revision", type=int, help="更新前读取的 revision，防止并发覆盖")
+    task_update.add_argument("--takeover", action="store_true",
+                             help="租约过期后明确接管任务")
 
     task_claim = sub.add_parser("task-claim", help="领取任务租约")
     task_claim.add_argument("id")
@@ -3215,7 +3809,13 @@ def _print_records(records: Sequence[MemoryRecord]) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    actor = args.actor.strip() or "unknown-agent"
+    client = memory_client(args.memory_client)
+    session_id = current_session_id(args.session_id)
+    actor = str(args.actor or os.environ.get("AGENT_NAME", "")).strip()
+    if not actor and client and session_id:
+        actor = f"{client}-{hashlib.sha256(session_id.encode('utf-8')).hexdigest()[:12]}"
+    elif not actor:
+        actor = client or "unknown-agent"
     if isolated_session():
         raise PermissionError("本次启动已停用项目记忆，请跳过记忆读写与交接")
     if args.command == "clients":
@@ -3264,6 +3864,7 @@ def run(args: argparse.Namespace) -> int:
 
     if args.command == "now":
         # 每次重新生成：热卡片给出过期内容比慢几十毫秒糟糕得多。
+        store.refresh_review_state()
         store.refresh_projections()
         print((store.home / "NOW.md").read_text(encoding="utf-8"))
         return 0
@@ -3277,7 +3878,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "resume":
-        record = store.latest_handoff(args.task_id)
+        record = store.latest_handoff(args.task_id, include_archived=bool(args.task_id))
         if record is None:
             print("没有找到交接记录。" if args.task_id else "还没有任何交接记录。", file=sys.stderr)
             return 1
@@ -3327,7 +3928,9 @@ def run(args: argparse.Namespace) -> int:
             expires_at=args.expires_at, applies_to=args.applies_to,
             supersedes=args.supersedes, task_id=args.task_id,
             record_id=args.record_id, verify_cmd=args.verify_cmd,
-            pinned=args.pinned, allow_sensitive=args.allow_sensitive,
+            pinned=args.pinned, topic_key=args.topic_key,
+            client=client, session_id=session_id,
+            allow_sensitive=args.allow_sensitive,
         )
         if args.json:
             print(_json(record.as_dict()))
@@ -3349,6 +3952,7 @@ def run(args: argparse.Namespace) -> int:
         record = store.ask(
             title=args.title, body=args.body, agent=actor,
             scope=args.scope, tags=args.tag, source=args.source,
+            client=client, session_id=session_id,
             allow_sensitive=args.allow_sensitive,
         )
         print(f"已记录待决问题 {record.id}" if store.last_write_status != "duplicate"
@@ -3358,6 +3962,7 @@ def run(args: argparse.Namespace) -> int:
     if args.command == "resolve":
         record = store.resolve_question(
             args.id, answer=args.answer, agent=actor, title=args.title,
+            client=client, session_id=session_id,
             allow_sensitive=args.allow_sensitive,
         )
         print(f"已答复并取代 {args.id} → {record.id}")
@@ -3370,7 +3975,8 @@ def run(args: argparse.Namespace) -> int:
             tags=args.tag, importance=args.importance,
             confidence=args.confidence, pinned=args.pinned,
             expires_at=args.expires_at, verify_cmd=args.verify_cmd,
-            source=args.source, allow_sensitive=args.allow_sensitive,
+            source=args.source, topic_key=args.topic_key,
+            allow_sensitive=args.allow_sensitive,
         )
         print(_json(record.summary_dict()) if args.json else f"已更新 {record.id}")
         return 0
@@ -3392,10 +3998,15 @@ def run(args: argparse.Namespace) -> int:
         print(_json(store.gc(archive=args.apply, days=args.days)))
         return 0
 
+    if args.command == "maintenance":
+        print(_json(store.maintenance(days=args.days)))
+        return 0
+
     if args.command == "task-start":
         print(_json(store.task_start(
             task_id=args.id, title=args.title, goal=args.goal,
-            agent=actor, next_action=args.next_action,
+            agent=actor, next_action=args.next_action, scope=args.scope,
+            client=client, session_id=session_id,
         ).as_dict()))
         return 0
 
@@ -3404,28 +4015,50 @@ def run(args: argparse.Namespace) -> int:
             args.id, agent=actor, summary=args.summary,
             next_action=args.next, state=args.state,
             blocked_reason=args.blocker,
+            expected_revision=args.revision, takeover=args.takeover,
+            client=client, session_id=session_id,
         ).as_dict()))
         return 0
 
     if args.command == "task-claim":
         print(_json(store.task_claim(
-            args.id, agent=actor, lease_minutes=args.lease_minutes
+            args.id, agent=actor, lease_minutes=args.lease_minutes,
+            client=client, session_id=session_id,
         ).as_dict()))
         return 0
 
     if args.command == "task-release":
         print(_json(store.task_release(
-            args.id, agent=actor, state=args.state
+            args.id, agent=actor, state=args.state,
+            client=client, session_id=session_id,
         ).as_dict()))
         return 0
 
     if args.command == "task-close":
-        task = store.task_update(args.id, agent=actor, state="done", summary=args.outcome)
+        task = store.task_update(args.id, agent=actor, state="done", summary=args.outcome,
+                                 client=client, session_id=session_id)
         print(_json(task.as_dict()))
         return 0
 
     if args.command == "tasks":
-        print(_json([task.as_dict() for task in store.list_tasks()]))
+        payload = []
+        for task in store.list_tasks():
+            item = task.as_dict()
+            item["lease_expired"] = bool(task.lease_until and task.lease_until <= utc_now())
+            payload.append(item)
+        print(_json(payload))
+        return 0
+
+    if args.command == "scopes":
+        print(_json(store.scope_registry()))
+        return 0
+
+    if args.command == "scope-add":
+        enforce = True if args.enforce else False if args.permissive else None
+        print(_json(store.set_scope(
+            args.id, parent=args.parent, label=args.label,
+            description=args.description, default=args.is_default, enforce=enforce,
+        )))
         return 0
 
     if args.command == "handoff":
@@ -3435,7 +4068,8 @@ def run(args: argparse.Namespace) -> int:
             next_steps=args.next_steps, blockers=args.blocker,
             files=args.file, validation=args.validation,
             tried_failed=args.tried_failed, open_questions=args.open_question,
-            scope=args.scope, source=args.source, allow_sensitive=args.allow_sensitive,
+            scope=args.scope, source=args.source, client=client, session_id=session_id,
+            allow_sensitive=args.allow_sensitive,
         )
         print(_json(record.as_dict()) if args.json else f"已写入交接 {record.id}")
         return 0

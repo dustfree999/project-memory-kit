@@ -3,6 +3,12 @@
 这套记忆的目标只有一个：**换一个 agent、换一个模型、换一个会话，工作能直接接上**，
 不需要重新摸索项目、不需要用户再解释一遍。
 
+记忆访问需要用户允许且项目/Agent 开关开启。用户要求本次不读记忆或访问暂停时，
+跳过本协议中所有记忆读取、写入、任务租约和交接步骤，不直接打开记忆投影。
+本机控制台运行 `python .agent-memory/memory.py dashboard`。只隔离新启动进程时设置
+`PROJECT_MEMORY_MODE=off`。下面的记忆命令在子命令前加上当前宿主的 `--client` 参数，
+`--actor` 单独标识任务负责人。收到暂停提示就结束记忆流程。
+
 ## 三层结构
 
 | 层 | 位置 | 谁能改 | 作用 |
@@ -20,24 +26,26 @@
 用户要求本次无记忆、进程设置 `PROJECT_MEMORY_MODE=off` 或访问暂停时，跳过全部记忆读写、租约和交接。禁止通过管理页、投影或记录文件获取记忆。
 下文命令在子命令前加上当前宿主的 `--client` 参数，例如 `python memory.py --client codex now`。`--actor` 单独标识任务负责人。
 
-1. 运行 `python .agent-memory/memory.py now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
-2. 运行 `python .agent-memory/memory.py context "<你接下来要做的事>"`。
+1. 运行 `python .agent-memory/memory.py --client codex now`（默认 1400 字符）。命令会先检查访问开关，收到暂停提示就结束记忆流程。
+2. 运行 `python .agent-memory/memory.py --client codex context "<你接下来要做的事>"`。
    它会按「约束 → 任务 → 最近交接 → 相关记忆」的顺序，在字符预算内给你上下文。
 3. 如果要多 agent 并行，先 `task-claim <id> --lease-minutes 30` 领租约。
-4. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
+4. `decision` / `constraint` 使用稳定 `--actor` 和 `--topic-key`。同一作用域、同一主题已有未结束结论时，必须通过 `--supersedes` 明确取代。
+5. **记忆不是真相**：当前代码、测试输出、用户最新指令的优先级高于记忆。
    发现记忆过时时，用一条新记录 `supersede` 旧记录，而不是无视它。
 
 ## 收工协议（记忆访问开启时）
 
 1. 有新结论 → `remember`，别只留在对话里。
-2. 有任务 → `task-update --summary --next`。
-3. **切换 agent 前必须** `handoff`。
+2. 有任务 → 读取当前任务 revision，再使用 `task-update --revision <revision> --summary --next`。
+3. 切换 agent 或结束工作时，使用 `handoff` 写交接。
 
 ```bash
 python .agent-memory/memory.py handoff   --task auth-refactor   --to claude   --summary "登录校验已改完，未跑测试"   --completed "重写 token 校验"   --tried-failed "用 middleware 注入失败：框架在路由前就解析了 body"   --next "补 tests/test_auth.py 并跑 pytest -q"   --open-question "refresh token 是否要一并迁移？"   --file src/auth.py --validation "pytest -q"
 ```
 
 `--tried-failed` 是最有价值的一个字段：它让下一个 agent 不再走一遍死路。
+任务关闭或取消时，关联交接自动退出默认检索；`resume <task-id>` 仍可回看。
 
 ## 记录类型
 
@@ -121,8 +129,12 @@ python .agent-memory/memory.py history <id>
   哈希覆盖不到的东西。
 - **置顶**（`--pinned`）：普通记录之前展示，仍受候选、条数和字符预算约束。
 
-`verify` 只检查结构/哈希/依赖/租约，不验证事实真伪，也不自动执行 `verify_cmd`。
-人工确认仍成立后运行 `verify-record <id>`，只更新复核时间和依赖哈希。
+依赖文件变化或复核命令超期后，记录会退出有效检索和上下文，进入 `needs_review` 维护队列。
+人工确认仍成立后运行 `verify-record <id>`，刷新哈希和复核时间并恢复有效。该命令不会运行 `verify_cmd`。
+
+任务更新会检查 owner 和 revision。跨会话继续时先 `task-claim`，再使用返回的 revision 执行
+`task-update --revision`。过期 owner 需要显式接管。`scope-add` 可以登记作用域并启用白名单，
+`maintenance` 汇总待复核、主题冲突、匿名来源、过期租约和可归档项。
 
 ## 移除：永不物理删除
 
@@ -189,6 +201,9 @@ python .agent-memory/memory.py index
 python .agent-memory/memory.py verify
 python .agent-memory/memory.py doctor
 python .agent-memory/memory.py gc [--apply]
+python .agent-memory/memory.py maintenance
+python .agent-memory/memory.py scopes
+python .agent-memory/memory.py scope-add backend --parent project --label "后端" --enforce
 ```
 
 全局参数 `--actor <agent-id>` 和 `--project-root <path>` 放在子命令之前。
@@ -198,6 +213,5 @@ Windows 上也可以直接用根目录的 `agent-memory.cmd` 代替
 
 ## 并发
 
-遵守本工具的写入走文件锁与原子替换；这不是跨文件事务或外部编辑保护。
-租约只协调 task-claim，不锁业务代码，也不阻止外部程序修改文件；task-update
-并非所有权强制门禁。过期后其他 agent 可以接管，交接应主动 task-release。
+两个 agent 同时写不会互相覆盖：写入走文件锁和原子替换，任务有租约与 revision 门禁。
+租约过期后其他 agent 可以接管，交接应主动 task-release。工具不锁业务代码，也不阻止外部程序修改文件。

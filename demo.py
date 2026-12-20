@@ -78,7 +78,7 @@ def main() -> int:
         print("Idempotent rerun: completed demo reused; no duplicate records or snapshots.")
 
     print(json.dumps({
-        "resumed_handoff": store.latest_handoff(task_id).id,
+        "resumed_handoff": store.latest_handoff(task_id, include_archived=True).id,
         "history_snapshots": len(store.history(seed["decision"]["id"])),
         "search": [record.id for record in store.search("cache")],
         "verify": store.verify(),

@@ -32,7 +32,9 @@ MCP 可直接启动 `.agent-memory/mcp_server.py`；init/install 合并项目 `.
 | PROTOCOL.md / POLICY.md | 使用协议与准入策略 |
 
 预算按字符、不是 token。context 另有候选和展示条数限制，置顶/约束仍可能省略。
-verify 只查完整性与失效线索，不验证事实或自动执行 verify_cmd。history 不提供 rollback。
+依赖文件变化或复核命令超期会把记录移到 `needs_review`，人工确认后运行 `verify-record <id>` 才恢复检索。
+decision/constraint 使用稳定 `topic_key` 处理同主题冲突。任务更新有 owner、session 和 revision 门禁，跨会话先 claim。
+`maintenance` 和控制台维护队列只汇总问题，不自动改写记忆。history 不提供 rollback。
 记录索引可重建，但 events/archive/versions 不能从 records 恢复，须独立备份。
 本地存储不等于离线模型：hook/MCP 内容可能进入云模型上下文。敏感信息正则不是安全保证。
 warn 默认只提示；ask 策略可阻止写入，记录路径可在用户确认后显式 allow-sensitive；

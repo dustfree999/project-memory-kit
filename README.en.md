@@ -45,6 +45,8 @@ Run `python memory.py dashboard` to view project memory, tasks, and write events
 
 Choose Sage, Night Voyage, Warm Paper, Graphite, or Amber Terminal in the dashboard. Your browser remembers the selected theme.
 
+The kit also includes deterministic memory maintenance. When tracked files change or a verification interval expires, a record moves to `needs_review` and leaves normal retrieval until a person checks it. Decisions and constraints can use stable `topic_key` values to detect same-topic conflicts. Task updates check owner, session, and revision, and handoffs for closed tasks leave the default context. The `maintenance` command and dashboard report review items, conflicts, unknown writers, expired leases, and archivable records without invoking an LLM to rewrite memory.
+
 ## Dashboard screenshots
 
 These screenshots use a fictional test project and contain no real project memory.

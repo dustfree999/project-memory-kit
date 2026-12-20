@@ -37,6 +37,8 @@ POSIX 下还有 `./agent-memory`，Windows 下还有 `agent-memory.cmd`，它们
 | `--actor NAME` | 环境变量 `AGENT_NAME`，否则 `unknown-agent` | 写入时记录是谁调用的 |
 | `--client NAME` | 自动识别或空 | 匹配记忆访问规则的客户端身份，与任务租约 actor 分开 |
 
+所有记忆子命令都应显式传入当前宿主对应的 `--client`，例如 `python memory.py --client codex now`。`--actor` 是写入者/租约身份；没有明确 `--actor` 时，CLI 在同时获得 client 和 session id 的情况下会派生可追踪的会话身份。
+
 ### `dashboard`
 
 ```bash
@@ -72,11 +74,11 @@ python .agent-memory/memory.py --actor claude remember \
 
 | 分组 | 命令 |
 | --- | --- |
-| 安装与检查 | `init`、`install`、`clients`、`dashboard`、`doctor`、`verify`、`index` |
+| 安装与检查 | `init`、`install`、`clients`、`dashboard`、`doctor`、`verify`、`index`、`maintenance` |
 | 读取 | `now`、`context`、`resume`、`search`、`get`、`list`、`tasks` |
 | 写入记忆 | `remember`、`update`、`history`、`supersede`、`forget`、`ask`、`resolve`、`verify-record` |
 | 任务与交接 | `task-start`、`task-update`、`task-claim`、`task-release`、`task-close`、`handoff` |
-| 维护 | `gc`、`export`、`events` |
+| 维护 | `maintenance`、`scopes`、`scope-add`、`gc`、`export`、`events` |
 
 ## 安装与检查
 
@@ -149,8 +151,11 @@ python .agent-memory/memory.py verify
 - 活跃记录中已记录哈希的依赖文件缺失/变动；
 - `superseded_by` 指向不存在的记录；
 - 已过期但仍活跃；
-- 带 `verify_cmd` 但太久没复核；
+- 依赖变更或复核超期而进入 `needs_review`；
 - 同一作用域下重复的活跃标题（交接和笔记除外）；
+- 同一作用域和 `topic_key` 下存在多条未结束的决策/约束；
+- 决策/约束缺少 `topic_key`，或写入者为 `unknown-agent`；
+- 启用作用域白名单后仍有未登记作用域；
 - `in_progress` 任务的租约已过期。
 
 输出 JSON，包含 `ok`、`records`、`tasks`、`problems`。有问题时退出码为 1。**`verify` 只检查一致性，不证明记忆内容为真。**
@@ -274,6 +279,7 @@ python .agent-memory/memory.py remember \
 | `--id ID` | 自定义记录 id；必须是安全文件名 |
 | `--verify-cmd CMD` | 一条可重新确认的命令；不会自动执行 |
 | `--pinned` | 置顶；`context` 最多放 5 条 |
+| `--topic-key KEY` | 决策/约束的稳定主题标识；同主题后续结论应显式 `--supersedes` |
 | `--allow-sensitive` | 用户明确同意后，允许写入疑似敏感内容 |
 | `--json` | 输出完整记录 JSON |
 
@@ -348,6 +354,27 @@ python .agent-memory/memory.py verify-record fact-...
 
 刷新 `verified_at`/`verified_by`，并重新记录依赖文件的哈希。**它不会执行 `--verify-cmd`。** 你要自己运行命令、判断结论是否仍成立，再调用它。
 
+## 记忆主题与作用域
+
+### `topic-key`
+
+`decision` 和 `constraint` 可通过 `--topic-key` 声明稳定主题键。`verify` 会检查同一作用域和主题键下的冲突；写入同主题的新结论时，应使用 `--supersedes` 明确替代旧记录。匿名的 `unknown-agent` 不能创建决策或约束。缺少主题键会产生维护警告，旧记录仍可读取。
+
+```bash
+python memory.py --client codex remember --kind decision \
+  --title "虚构决策" --body "虚构结论与理由" --source "示例来源" \
+  --topic-key "auth.token.validation"
+```
+
+### `scopes` 和 `scope-add`
+
+`scopes` 列出项目的作用域登记表。`scope-add` 新增或调整一个作用域，可选择启用白名单验证。未启用时保留现有自由作用域行为。
+
+```bash
+python memory.py --client codex scopes
+python memory.py --client codex scope-add backend --parent project --label "后端" --enforce
+```
+
 ## 任务与交接
 
 ### `task-start`
@@ -368,6 +395,7 @@ python .agent-memory/memory.py task-update auth-refactor \
 ```
 
 可更新 `--summary`、`--next`、`--state`、`--blocker`。状态可选 `pending`、`active`、`in_progress`、`blocked`、`done`、`cancelled`。
+更新会检查任务 owner；传入先前读取到的 `--revision` 可拒绝并发覆盖。任务有会话标识且当前调用来自新会话时，先运行 `task-claim`，再用返回 revision 更新。租约过期后的其他 owner 必须先 claim，或显式使用 `--takeover`。
 
 ### `task-claim <id>`
 
@@ -412,7 +440,17 @@ python .agent-memory/memory.py handoff \
 
 必填：`--task`、`--summary`。其余字段可重复。`--tried-failed` 是最有价值的字段；`--open-question` 防止疑问跟着交接一起烂掉。`handoff` 接受 `--allow-sensitive`，仅在用户明确确认后使用。
 
+任务进入 `done` 或 `cancelled` 后，关联 handoff 会归档并离开默认上下文；显式 `resume <task-id>` 仍可回看。
+
 ## 维护
+
+### `maintenance`
+
+```bash
+python memory.py --client codex maintenance
+```
+
+汇总 `verify` 问题和警告、`needs_review` 数量、过期租约、未知写入者、作用域分布和可归档记录。该命令只报告，不自动改写记录或调用模型。
 
 ### `gc`
 

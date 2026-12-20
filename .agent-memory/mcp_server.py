@@ -37,6 +37,7 @@ SERVER_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2024-11-05"
 _SESSION_ACTOR = f"mcp-agent-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 ACTOR = os.environ.get("AGENT_NAME", "").strip() or _SESSION_ACTOR
+SESSION_ID = os.environ.get("PROJECT_MEMORY_SESSION_ID", "").strip() or uuid.uuid4().hex
 CLIENT = ""
 
 
@@ -109,6 +110,7 @@ TOOLS: list[dict[str, Any]] = [
                 "source": {"type": "string"},
                 "confidence": {"type": "string", "enum": list(memory.CONFIDENCES)},
                 "supersedes": {"type": "array", "items": {"type": "string"}},
+                "topic_key": {"type": "string", "description": "decision/constraint 稳定主题键，用于冲突检查"},
                 "allow_sensitive": {"type": "boolean", "description": "仅在用户确认后覆盖 ask 检查"},
                 "applies_to": {"type": "array", "items": {"type": "string"},
                                "description": "依赖文件的 glob，用于过期检测"},
@@ -129,6 +131,7 @@ TOOLS: list[dict[str, Any]] = [
                 "importance": {"type": "number"}, "pinned": {"type": "boolean"},
                 "confidence": {"type": "string", "enum": list(memory.CONFIDENCES)},
                 "verify_cmd": {"type": "string"}, "expires_at": {"type": "string"},
+                "topic_key": {"type": "string"},
                 "allow_sensitive": {"type": "boolean", "description": "仅在用户确认后覆盖 ask 检查"},
             },
             "required": ["id"],
@@ -158,6 +161,7 @@ TOOLS: list[dict[str, Any]] = [
                 "title": {"type": "string"},
                 "goal": {"type": "string"},
                 "next_action": {"type": "string"},
+                "scope": {"type": "string", "description": "任务所属作用域，默认 project"},
             },
             "required": ["id", "title", "goal"],
         },
@@ -174,6 +178,8 @@ TOOLS: list[dict[str, Any]] = [
                 "state": {"type": "string",
                           "enum": ["pending", "active", "in_progress", "blocked", "done", "cancelled"]},
                 "blocked_reason": {"type": "string"},
+                "revision": {"type": "integer", "description": "更新前读取到的 revision，用于并发保护"},
+                "takeover": {"type": "boolean", "description": "租约过期后明确接管其他 owner"},
             },
             "required": ["id"],
         },
@@ -229,7 +235,10 @@ TOOLS: list[dict[str, Any]] = [
         "description": "读取某个任务（或全局最近）的交接记录。",
         "inputSchema": {
             "type": "object",
-            "properties": {"task": {"type": "string"}},
+            "properties": {
+                "task": {"type": "string"},
+                "include_archived": {"type": "boolean", "description": "按任务 id 回看已关闭任务的交接"},
+            },
         },
     },
     {
@@ -291,6 +300,10 @@ def _text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _client_key() -> str:
+    return memory.memory_client(CLIENT)
+
+
 def call_tool(name: str, arguments: dict[str, Any]) -> str:
     require_memory()
     store = _store()
@@ -334,6 +347,9 @@ def call_tool(name: str, arguments: dict[str, Any]) -> str:
             confidence=arguments.get("confidence", "medium"),
             supersedes=arguments.get("supersedes", []),
             applies_to=arguments.get("applies_to", []),
+            topic_key=arguments.get("topic_key", ""),
+            client=_client_key(),
+            session_id=SESSION_ID,
             allow_sensitive=bool(arguments.get("allow_sensitive", False)),
         )
         return _text(record.summary_dict())
@@ -341,7 +357,7 @@ def call_tool(name: str, arguments: dict[str, Any]) -> str:
     if name == "memory_update":
         fields = {key: value for key, value in arguments.items() if key in (
             "title", "body", "source", "scope", "reason", "tags", "importance",
-            "pinned", "confidence", "verify_cmd", "expires_at", "allow_sensitive",
+            "pinned", "confidence", "verify_cmd", "expires_at", "topic_key", "allow_sensitive",
         )}
         return _text(store.update(arguments["id"], agent=actor, **fields).summary_dict())
 
@@ -358,6 +374,8 @@ def call_tool(name: str, arguments: dict[str, Any]) -> str:
             task_id=arguments["id"], title=arguments["title"],
             goal=arguments["goal"], agent=actor,
             next_action=arguments.get("next_action", ""),
+            scope=arguments.get("scope", "project"),
+            client=_client_key(), session_id=SESSION_ID,
         ).as_dict())
 
     if name == "memory_task_update":
@@ -367,17 +385,22 @@ def call_tool(name: str, arguments: dict[str, Any]) -> str:
             next_action=arguments.get("next_action"),
             state=arguments.get("state"),
             blocked_reason=arguments.get("blocked_reason"),
+            expected_revision=arguments.get("revision"),
+            takeover=bool(arguments.get("takeover", False)),
+            client=_client_key(), session_id=SESSION_ID,
         ).as_dict())
 
     if name == "memory_task_claim":
         return _text(store.task_claim(
             arguments["id"], agent=actor,
             lease_minutes=int(arguments.get("lease_minutes", 30)),
+            client=_client_key(), session_id=SESSION_ID,
         ).as_dict())
 
     if name == "memory_task_release":
         return _text(store.task_release(
             arguments["id"], agent=actor, state=arguments.get("state", "pending"),
+            client=_client_key(), session_id=SESSION_ID,
         ).as_dict())
 
     if name == "memory_handoff":
@@ -392,11 +415,16 @@ def call_tool(name: str, arguments: dict[str, Any]) -> str:
             validation=arguments.get("validation", []),
             tried_failed=arguments.get("tried_failed", []),
             open_questions=arguments.get("open_questions", []),
+            client=_client_key(), session_id=SESSION_ID,
             allow_sensitive=bool(arguments.get("allow_sensitive", False)),
         ).summary_dict())
 
     if name == "memory_resume":
-        record = store.latest_handoff(arguments.get("task", ""))
+        task_id = arguments.get("task", "")
+        record = store.latest_handoff(
+            task_id,
+            include_archived=bool(arguments.get("include_archived", task_id)),
+        )
         if record is None:
             return "没有找到交接记录。"
         return record.body

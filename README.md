@@ -45,6 +45,8 @@ https://raw.githubusercontent.com/dustfree999/project-memory-kit/main/docs/INSTA
 
 面板右上角可切换青枝、夜航、暖纸、石墨和琥珀终端五种风格；浏览器会记住当前选择。
 
+新版还提供记忆维护机制：依赖文件变化或复核周期到期时，记录进入 `needs_review` 并退出普通检索；人工检查后才能恢复。`decision` / `constraint` 可用稳定 `topic_key` 检查同主题冲突；任务更新带 owner、会话与 revision 检查，关闭任务后旧交接退出默认上下文。`maintenance` 命令和面板汇总待复核、冲突、匿名来源、过期租约与可归档项，不会调用大模型自动改写记忆。
+
 ## 控制台截图
 
 以下图片使用虚构测试项目生成，不包含真实项目记忆。

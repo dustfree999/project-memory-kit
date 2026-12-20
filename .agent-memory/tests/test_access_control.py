@@ -166,6 +166,80 @@ class MemoryAccessTests(unittest.TestCase):
         self.assertEqual(result["record_counts"]["archived"], 1)
         self.assertEqual(result["records"][0]["status"], "archived")
 
+    def test_dashboard_exposes_review_queue_and_human_confirmation(self):
+        import dashboard
+
+        source = self.root / "src"
+        source.mkdir()
+        target = source / "entry.py"
+        target.write_text("v1", encoding="utf-8")
+        record = self.store.remember(
+            kind="fact", title="FICTIONAL endpoint", body="FICTIONAL route A",
+            agent="fixture", applies_to=["src/*.py"], client="codex",
+            session_id="fixture-session",
+        )
+        target.write_text("v2", encoding="utf-8")
+
+        snapshot = dashboard.state(self.store)
+        row = next(item for item in snapshot["records"] if item["id"] == record.id)
+        self.assertEqual(row["status"], "needs_review")
+        self.assertEqual(snapshot["maintenance"]["counts"]["needs_review"], 1)
+        self.assertEqual(row["client"], "codex")
+        self.assertEqual(row["session_id"], "fixture-session")
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), dashboard.make_handler(self.root, "fixture-token"),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        request = Request(
+            f"{origin}/api/records/review",
+            data=json.dumps({"id": record.id, "confirmed": True}).encode(),
+            headers={
+                "Origin": origin,
+                "X-Project-Memory-Token": "fixture-token",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urlopen(request, timeout=5) as response:
+            reviewed = json.loads(response.read())
+        row = next(item for item in reviewed["records"] if item["id"] == record.id)
+        self.assertEqual(row["status"], "active")
+
+    def test_dashboard_review_requires_explicit_confirmation(self):
+        import dashboard
+
+        record = self.store.remember(
+            kind="fact", title="FICTIONAL review gate", body="FICTIONAL body", agent="fixture",
+        )
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), dashboard.make_handler(self.root, "fixture-token"),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        request = Request(
+            f"{origin}/api/records/review",
+            data=json.dumps({"id": record.id, "confirmed": False}).encode(),
+            headers={
+                "Origin": origin,
+                "X-Project-Memory-Token": "fixture-token",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as rejected:
+            urlopen(request, timeout=5)
+        self.assertEqual(rejected.exception.code, 400)
+
     def test_dashboard_requires_token_and_persists_control_changes(self):
         import dashboard
 

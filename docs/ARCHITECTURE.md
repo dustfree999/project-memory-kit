@@ -51,7 +51,10 @@ front matter 是 **JSON**，不是 YAML，用 `---` 行分隔：
   "file_hashes": {},
   "supersedes": [],
   "verify_cmd": "",
-  "pinned": false
+  "pinned": false,
+  "topic_key": "",
+  "client": "",
+  "session_id": ""
 }
 ---
 
@@ -67,7 +70,7 @@ front matter 是 **JSON**，不是 YAML，用 `---` 行分隔：
 | `scope` | 作用域，默认 `project`；支持 `backend/auth` 这类层级 |
 | `title` / `body` | 标题和正文；正文只写结论 |
 | `tags` | 规范化后的标签 |
-| `status` | `active`、`superseded`、`forgotten`、`archived` |
+| `status` | `active`、`needs_review`、`superseded`、`forgotten`、`archived` |
 | `confidence` | `high`、`medium`、`low` |
 | `importance` | 0–1；不填按类型默认值 |
 | `agent` | 写入者；来自 `--actor` 或 `AGENT_NAME` |
@@ -82,6 +85,8 @@ front matter 是 **JSON**，不是 YAML，用 `---` 行分隔：
 | `task_id` | 关联任务 |
 | `verify_cmd` | 可重新确认的命令；不会自动执行 |
 | `pinned` | 是否置顶 |
+| `topic_key` | 决策/约束的稳定主题键；用于发现同主题未结束结论冲突 |
+| `client` / `session_id` | 客户端 profile 和会话来源；缺失时保持空值以兼容旧记录 |
 | `content_hash` | 除自身外所有字段的 SHA-256；用于发现手工修改 |
 
 `path` 只存在于 SQLite 索引里，不写进 Markdown。
@@ -103,6 +108,7 @@ front matter 是 **JSON**，不是 YAML，用 `---` 行分隔：
 | 状态 | 含义 |
 | --- | --- |
 | `active` | 参与检索和上下文 |
+| `needs_review` | 依赖文件变化或复核超期；从普通检索和有效上下文排除，等待人工复核 |
 | `superseded` | 被新记录取代；仍可按 id 读取 |
 | `forgotten` | 软删除；仍可按 id 读取 |
 | `archived` | 可解析的预留状态；当前 `gc` 通过把文件搬到 `archive/` 实现归档，并不依赖写入这个状态 |
@@ -128,7 +134,7 @@ front matter 是 **JSON**，不是 YAML，用 `---` 行分隔：
 0.35 × 近因 + 0.35 × 重要性 + 0.30 × 相关度
 ```
 
-- 近因按指数衰减，半衰期 336 小时（约 14 天）；
+- 近因按记录类型指数衰减：handoff/note 7 天、question 14 天、fact 30 天、lesson/decision 90 天、constraint 180 天；
 - `scope` 命中时额外加 0.15；
 - 没有查询词时退化为“重要性 + 近因”，并让 `constraint` 排最前；
 - 默认排除过期和已取代记录；`search --include-expired` 可包含过期；
@@ -216,20 +222,26 @@ python .agent-memory/memory.py supersede <旧id> <新id>
 | 机制 | 写法 | 触发 |
 | --- | --- | --- |
 | 文件哈希 | `--applies-to "src/**/*.py"` | 写入时已记录的文件被删除或内容变化；写入后新出现的匹配文件不会被自动发现 |
-| 复核命令 | `--verify-cmd "grep -n 8080 src/config.py"` | 超过 `stale_after_days`（默认 90 天）没 `verify-record` |
+| 复核命令 | `--verify-cmd "grep -n 8080 src/config.py"` | 超过 `stale_after_days`（默认 90 天）没人工复核时转入 `needs_review` |
 
-`verify-record` 只刷新 `verified_at` 和文件哈希；**它不会执行 `verify_cmd`**。命令要你自己运行，结论要你自己判断。
+依赖文件变化或复核超期后，记录进入 `needs_review`，不再进入普通检索或有效上下文。`verify-record` 只在人工判断后刷新 `verified_at` 和文件哈希并恢复 `active`；**它不会执行 `verify_cmd`**。命令要你自己运行，结论要你自己判断。
+
+`decision` 和 `constraint` 可用稳定 `topic_key` 标识主题。同一作用域和主题出现多条未结束结论时，`verify` 报 `conflicting_topic`；后续结论写入需要用 `--supersedes` 取代旧结论。缺少主题键和 `unknown-agent` 会产生维护警告，不自动猜测主题或历史写入者。
+
+可用 `scope-add` 在配置中登记作用域并启用白名单检查。未启用时，原有自由作用域行为不变。
 
 ## 任务与租约
 
-任务存在 `tasks/<id>.json`，字段包括标题、目标、状态、owner、`lease_until`、摘要、下一步、阻塞原因、创建/更新时间、revision。
+任务存在 `tasks/<id>.json`，字段包括标题、目标、状态、owner、`lease_until`、摘要、下一步、阻塞原因、创建/更新时间、revision，以及作用域、client 和 session 来源。
 
 - `task-start`：新建任务，默认持有 60 分钟租约；
 - `task-claim`：默认 30 分钟，范围 1–1440；
 - 只有“持有未过期租约且 owner 是别人”才会拒绝领取；
 - 仅有 owner 没有租约，不阻止别人接管；
 - 租约过期后可以被接管；
-- `task-update` 不是所有权门禁；非 owner 也能更新任务；
+- `task-update` 检查 owner；调用方可传 `--revision` 启用并发版本检查；
+- 有 session 来源的任务从新会话继续时，先 `task-claim` 再以返回 revision 更新；过期租约的其他 owner 先 claim，或显式 `--takeover`；
+- 任务完成或取消后，关联 handoff 归档并退出默认上下文；显式 `resume <task-id>` 仍可读取；
 - `task-release` 已有 owner 时只有当前 owner 能调用；没有 owner 时任何 agent 都可以释放；
 - 任务字段（id、标题、目标、owner、摘要、下一步、阻塞原因）也经过敏感策略检查，但**没有 `--allow-sensitive` 覆盖开关**；`ask` 命中时必须脱敏；
 - 租约是 agent 之间的协作约定，不是事务、分布式锁或权限系统。

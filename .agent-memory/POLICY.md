@@ -28,6 +28,9 @@
 活跃且未过期的 constraint/decision 不因年龄归档；失效记录仍可能归档。
 archive/events/versions 是独立材料，备份 records 不能替代备份它们。
 
+`needs_review` 记录由依赖变化或复核超期触发，默认不进入检索。`decision` 和 `constraint`
+应使用稳定 `topic_key`，匿名来源不能写入这两类结论。作用域白名单启用后，未登记作用域不能写入。
+
 ## 安全和能力边界
 
 本地不等于内容不会进入云模型；hook、MCP 和手工粘贴都可能发送内容。

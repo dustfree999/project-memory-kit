@@ -60,16 +60,16 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 | `memory_context` | 生成有字符预算的上下文 | `query`、`scope`、`budget` |
 | `memory_search` | 按相关度/重要性/近因检索 | `query`、`scope`、`kind`（单个）、`limit` |
 | `memory_get` | 按 id 取记录全文 | `id`（必填） |
-| `memory_remember` | 写入长期记忆 | `kind`、`title`、`body`（必填）；`scope`、`tags`、`source`、`confidence`、`supersedes`、`applies_to`、`allow_sensitive` |
-| `memory_update` | 原地修改措辞或元数据 | `id`（必填）；`title`、`body`、`source`、`scope`、`reason`、`tags`、`importance`、`pinned`、`confidence`、`verify_cmd`、`expires_at`、`allow_sensitive` |
+| `memory_remember` | 写入长期记忆 | `kind`、`title`、`body`（必填）；`scope`、`tags`、`source`、`confidence`、`supersedes`、`topic_key`、`applies_to`、`allow_sensitive` |
+| `memory_update` | 原地修改措辞或元数据 | `id`（必填）；`title`、`body`、`source`、`scope`、`reason`、`tags`、`importance`、`pinned`、`confidence`、`verify_cmd`、`expires_at`、`topic_key`、`allow_sensitive` |
 | `memory_forget` | 软删除记录 | `id`（必填）、`reason` |
 | `memory_tasks` | 列出任务 | 无 |
-| `memory_task_start` | 新建并持有任务 | `id`、`title`、`goal`（必填）、`next_action` |
-| `memory_task_update` | 更新任务进展 | `id`（必填）、`summary`、`next_action`、`state`、`blocked_reason` |
+| `memory_task_start` | 新建并持有任务 | `id`、`title`、`goal`（必填）、`next_action`、`scope` |
+| `memory_task_update` | 更新任务进展 | `id`（必填）、`summary`、`next_action`、`state`、`blocked_reason`、`revision`、`takeover` |
 | `memory_task_claim` | 领取任务租约 | `id`（必填）、`lease_minutes` |
 | `memory_task_release` | 交接后释放任务租约 | `id`（必填）；`state` 可选 `pending`/`active`/`done`/`cancelled`，默认 `pending` |
 | `memory_handoff` | 写入交接 | `task`、`summary`（必填）；`to`、`completed`、`next`、`blockers`、`files`、`validation`、`tried_failed`、`open_questions`、`allow_sensitive` |
-| `memory_resume` | 读取最近交接 | `task`（可选） |
+| `memory_resume` | 读取最近交接 | `task`（可选）、`include_archived` |
 | `memory_verify` | 完整性检查 | 无 |
 
 注意：
@@ -78,6 +78,8 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 - `gc`、`export`、`events`、`install` 也只走 CLI。
 - `memory_search.kind` 是单个枚举值；CLI `--kind` 可重复。
 - `allow_sensitive` 只在用户明确确认后使用；任务工具没有此开关，`ask` 命中时必须脱敏。
+- MCP 写入会自动记录 client 和 session 来源。跨会话更新带任务 `revision`，接手时先调用 `memory_task_claim`；关闭任务的交接可对指定任务使用 `include_archived` 回看。
+- `decision` / `constraint` 建议提供稳定 `topic_key`。同一主题的结论变化时，通过 `supersedes` 明确替代旧记录。
 - `memory_forget` 保留文件；`memory_verify` 不证明事实，也不执行 `verify_cmd`。
 
 ## Resources

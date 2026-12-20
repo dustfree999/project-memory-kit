@@ -16,10 +16,12 @@ const statusLabels = {
   forgotten: "已撤回",
   archived: "已归档",
   expired: "已过期",
+  needs_review: "等待复核",
 };
 const taskLabels = {
   active: "进行中",
   in_progress: "执行中",
+  needs_claim: "等待重新领取",
   blocked: "阻塞",
   pending: "等待接手",
   done: "已完成",
@@ -31,6 +33,7 @@ const state = {
   data: null,
   selectedRecord: "",
   selectedAgent: "",
+  selectedGroup: "all",
   online: false,
   toastTimer: null,
 };
@@ -95,6 +98,9 @@ function setOnline(online) {
   element("agent-submit").disabled = !online;
   element("record-search").disabled = !online;
   element("record-kind").disabled = !online;
+  element("record-scope").disabled = !online;
+  element("record-status").disabled = !online;
+  element("maintenance-refresh").disabled = !online;
   element("flow-agent").disabled = !online;
   if (!online) {
     for (const control of document.querySelectorAll("#agent-list input, #agent-list button")) {
@@ -280,18 +286,56 @@ function renderDetail(record) {
   body.textContent = record.body;
   const source = document.createElement("div");
   source.className = "detail-source";
-  source.textContent = `来源：${record.source || "未注明"} · 更新：${record.updated_at || "未知"}`;
+  const provenance = [
+    `写入者：${record.agent || "unknown-agent"}`,
+    `客户端：${record.client || "未记录"}`,
+    `会话：${record.session_id || "未记录"}`,
+  ].join(" · ");
+  source.textContent = `来源：${record.source || "未注明"} · ${provenance} · 更新：${record.updated_at || "未知"}`;
   detail.append(meta, title, body, source);
+  if (record.topic_key) {
+    const topic = document.createElement("div");
+    topic.className = "detail-source";
+    topic.textContent = `主题键：${record.topic_key}`;
+    detail.append(topic);
+  }
+  if (record.status === "needs_review") {
+    const review = document.createElement("button");
+    review.type = "button";
+    review.className = "record-review";
+    review.textContent = "我已人工核验，恢复为有效";
+    review.disabled = !state.online;
+    review.addEventListener("click", () => confirmRecordReview(record.id, review));
+    detail.append(review);
+  }
+}
+
+function recordMatchesGroup(record) {
+  if (state.selectedGroup === "handoff") {
+    return record.kind === "handoff";
+  }
+  if (state.selectedGroup === "review") {
+    return record.status === "needs_review";
+  }
+  if (state.selectedGroup === "knowledge") {
+    return ["fact", "decision", "constraint", "lesson"].includes(record.kind);
+  }
+  return true;
 }
 
 function renderRecords() {
   const records = state.data.records;
   const query = element("record-search").value.trim().toLocaleLowerCase();
   const kind = element("record-kind").value;
+  const scope = element("record-scope").value;
+  const status = element("record-status").value;
   const filtered = records.filter((record) => {
     const content =
       `${record.title} ${record.body} ${(record.tags || []).join(" ")}`.toLocaleLowerCase();
-    return (!kind || record.kind === kind) && (!query || content.includes(query));
+    return (!kind || record.kind === kind) &&
+      (!scope || record.scope === scope || record.scope.startsWith(`${scope}/`)) &&
+      (!status || record.status === status) &&
+      recordMatchesGroup(record) && (!query || content.includes(query));
   });
 
   const kindSelect = element("record-kind");
@@ -343,7 +387,11 @@ function renderRecords() {
     title.textContent = record.title;
     const snippet = document.createElement("span");
     snippet.className = "record-snippet";
-    snippet.textContent = text(record.body).replace(/\s+/g, " ").slice(0, 110);
+    snippet.textContent = text(record.body)
+      .replace(/^#{1,6}\s*/gm, "")
+      .replace(/^\s*[-*]\s*/gm, "")
+      .replace(/\s+/g, " ")
+      .slice(0, 110);
     button.append(meta, title, snippet);
     button.addEventListener("click", () => {
       state.selectedRecord = record.id;
@@ -353,6 +401,135 @@ function renderRecords() {
   }
 
   renderDetail(selected);
+}
+
+async function confirmRecordReview(id, button) {
+  const confirmed = window.confirm(
+    "请先核对记录依赖的代码或验证命令，并确认结论仍成立。确认后，这条记录会重新进入有效记忆。",
+  );
+  if (!confirmed) {
+    return;
+  }
+  button.disabled = true;
+  try {
+    state.data = await request("/api/records/review", { id, confirmed: true });
+    state.selectedGroup = "all";
+    element("record-status").value = "";
+    state.selectedRecord = id;
+    updateGroupButtons();
+    render();
+    showToast("记录已恢复为有效状态");
+  } catch (error) {
+    button.disabled = false;
+    showToast(error.message);
+  }
+}
+
+function renderScopeOptions() {
+  const select = element("record-scope");
+  const previous = select.value;
+  select.replaceChildren();
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "所有作用域";
+  select.append(all);
+  const registry = state.data.scope_registry?.scopes || {};
+  const names = new Set([...Object.keys(state.data.scopes || {}), ...Object.keys(registry)]);
+  for (const name of [...names].sort()) {
+    const option = document.createElement("option");
+    option.value = name;
+    const label = registry[name]?.label || name;
+    const count = state.data.scopes?.[name] || 0;
+    option.textContent = `${label} · ${count}`;
+    select.append(option);
+  }
+  select.value = names.has(previous) ? previous : "";
+}
+
+const maintenanceLabels = {
+  needs_review: "记忆待复核",
+  stale_reference: "依赖文件变化",
+  needs_recheck: "复核周期已到",
+  conflicting_topic: "主题结论冲突",
+  duplicate_title: "重复标题待检查",
+  expired_lease: "任务租约已过期",
+  expired_active: "记忆已过期",
+  unregistered_scope: "作用域未登记",
+  unknown_agent: "来源身份未知",
+  missing_topic_key: "缺少主题键",
+  hash_mismatch: "文件哈希不一致",
+  dangling_supersede: "取代关系缺失",
+  unindexed: "记录未建索引",
+  index_orphan: "索引记录缺失",
+};
+
+function focusMaintenanceItem(item) {
+  if (item.kind === "expired_lease") {
+    element("task-list").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  const record = state.data.records.find((entry) => entry.id === item.id);
+  if (!record) {
+    showToast("该记录不在当前加载范围内，可用 memory get 查看完整内容");
+    return;
+  }
+  state.selectedRecord = record.id;
+  if (record.status === "needs_review") {
+    element("record-status").value = "needs_review";
+    state.selectedGroup = "review";
+  } else {
+    element("record-status").value = "";
+    state.selectedGroup = "all";
+  }
+  updateGroupButtons();
+  renderRecords();
+  element("record-detail").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function renderMaintenance() {
+  const maintenance = state.data.maintenance;
+  const problems = maintenance?.verify?.problems || [];
+  const warnings = maintenance?.verify?.warnings || [];
+  const issues = [...problems, ...warnings].slice(0, 30);
+  const archived = (maintenance?.archivable || []).length;
+  element("maintenance-summary").textContent =
+    `${problems.length} 个待处理问题 · ${warnings.length} 条来源提示 · ${archived} 条可归档`;
+  const list = element("maintenance-list");
+  list.replaceChildren();
+  if (issues.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "maintenance-empty";
+    empty.textContent = archived
+      ? `没有阻塞问题。另有 ${archived} 条旧记录可归档，运行 memory.py gc 预览后再决定。`
+      : "当前没有待处理的结构或有效性问题。";
+    list.append(empty);
+    return;
+  }
+  for (const issue of issues) {
+    const row = document.createElement("div");
+    row.className = "maintenance-item";
+    const copy = document.createElement("div");
+    copy.className = "maintenance-copy";
+    const heading = document.createElement("strong");
+    heading.textContent = `${maintenanceLabels[issue.kind] || issue.kind} · ${issue.id}`;
+    const detail = document.createElement("span");
+    detail.textContent = issue.detail;
+    copy.append(heading, detail);
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "maintenance-action";
+    action.textContent = issue.kind === "expired_lease" ? "查看任务" : "查看记录";
+    action.disabled = !state.online;
+    action.addEventListener("click", () => focusMaintenanceItem(issue));
+    row.append(copy, action);
+    list.append(row);
+  }
+}
+
+function updateGroupButtons() {
+  for (const button of document.querySelectorAll(".record-group")) {
+    button.setAttribute("aria-pressed", String(button.dataset.group === state.selectedGroup));
+  }
 }
 
 function renderTasks() {
@@ -370,10 +547,18 @@ function renderTasks() {
     const title = document.createElement("strong");
     title.textContent = task.title;
     const status = document.createElement("span");
-    status.className = `task-state task-state-${task.state}`;
-    status.textContent = taskLabels[task.state] || task.state;
+    const effectiveState = task.lease_expired && task.state === "in_progress"
+      ? "needs_claim"
+      : task.state;
+    status.className = `task-state task-state-${effectiveState}`;
+    status.textContent = taskLabels[effectiveState] || effectiveState;
     const owner = document.createElement("small");
-    owner.textContent = task.owner ? `负责人 ${task.owner}` : "等待 Agent 接手";
+    owner.textContent = [
+      task.owner ? `负责人 ${task.owner}` : "等待 Agent 接手",
+      task.scope || "project",
+      `revision ${task.revision}`,
+      task.lease_expired ? "租约已过期" : "",
+    ].filter(Boolean).join(" · ");
     item.append(title, status, owner);
 
     const summary = task.summary || task.next_action;
@@ -425,6 +610,14 @@ function render() {
   element("scope-label").textContent = state.data.project;
   element("stat-total").textContent = text(state.data.total_records);
   element("stat-active").textContent = text(state.data.active_records);
+  const maintenanceCounts = state.data.maintenance?.counts || {};
+  element("stat-review").textContent = text(maintenanceCounts.needs_review || 0);
+  element("stat-handoffs").textContent = text(maintenanceCounts.handoff || 0);
+  element("stat-unknown").textContent = text(maintenanceCounts.unknown_agent || 0);
+  const problems = state.data.maintenance?.verify?.problems || [];
+  element("stat-issues").textContent = text(
+    problems.filter((item) => ["expired_lease", "conflicting_topic", "duplicate_title"].includes(item.kind)).length,
+  );
   element("stat-tasks").textContent = text(
     state.data.tasks.filter((task) => !["done", "cancelled"].includes(task.state)).length,
   );
@@ -434,7 +627,9 @@ function render() {
       ? ` · 搜索范围为最近 ${state.data.record_limit} 条`
       : "";
   renderAgents();
+  renderScopeOptions();
   renderRecords();
+  renderMaintenance();
   renderTasks();
   renderEvents();
 }
@@ -500,12 +695,23 @@ element("tab-agents").addEventListener("click", () => {
 });
 
 element("refresh").addEventListener("click", refresh);
+element("maintenance-refresh").addEventListener("click", refresh);
 element("reconnect").addEventListener("click", () => location.reload());
 element("theme-select").addEventListener("change", (event) => {
   setTheme(event.currentTarget.value, true);
 });
 element("record-search").addEventListener("input", renderRecords);
 element("record-kind").addEventListener("change", renderRecords);
+element("record-scope").addEventListener("change", renderRecords);
+element("record-status").addEventListener("change", renderRecords);
+for (const button of document.querySelectorAll(".record-group")) {
+  button.addEventListener("click", () => {
+    state.selectedGroup = button.dataset.group;
+    element("record-status").value = state.selectedGroup === "review" ? "needs_review" : "";
+    updateGroupButtons();
+    renderRecords();
+  });
+}
 
 element("project-toggle").addEventListener("change", async (event) => {
   const input = event.currentTarget;

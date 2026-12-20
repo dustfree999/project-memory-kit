@@ -1273,6 +1273,147 @@
           transition-duration: 0.01ms !important;
         }
       }
+
+      .health-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px;
+        margin: 18px 0 12px;
+      }
+      .health-card,
+      .maintenance-panel {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+        background: var(--paper);
+      }
+      .health-card {
+        min-width: 0;
+        padding: 15px 16px 14px;
+      }
+      .health-card strong {
+        display: block;
+        font-family: var(--display);
+        font-size: 1.65rem;
+        line-height: 1.1;
+        color: var(--ink);
+      }
+      .health-card span {
+        display: block;
+        margin-top: 7px;
+        color: var(--muted);
+        font-size: 0.78rem;
+      }
+      .health-card.attention strong { color: var(--gold); }
+      .health-card.problem strong { color: var(--coral); }
+      .maintenance-panel {
+        margin: 12px 0 24px;
+        padding: 18px 20px;
+      }
+      .maintenance-head,
+      .record-toolbar,
+      .record-groups,
+      .maintenance-item {
+        display: flex;
+        align-items: center;
+      }
+      .maintenance-head {
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .maintenance-head h2 { margin: 0; font-size: 1rem; }
+      .maintenance-head p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 0.78rem;
+      }
+      .maintenance-list {
+        display: grid;
+        gap: 7px;
+        margin-top: 14px;
+      }
+      .maintenance-item {
+        justify-content: space-between;
+        gap: 14px;
+        border-top: 1px solid var(--line);
+        padding: 10px 0 2px;
+      }
+      .maintenance-copy { min-width: 0; }
+      .maintenance-copy strong,
+      .maintenance-copy span { display: block; }
+      .maintenance-copy strong { color: var(--ink); font-size: 0.82rem; }
+      .maintenance-copy span {
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 0.75rem;
+        overflow-wrap: anywhere;
+      }
+      .maintenance-action,
+      .record-group {
+        flex: 0 0 auto;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--paper);
+        color: var(--ink);
+        padding: 7px 11px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.74rem;
+      }
+      .maintenance-action:hover,
+      .record-group:hover { border-color: var(--outline); }
+      .maintenance-empty {
+        color: var(--muted);
+        font-size: 0.82rem;
+        padding: 6px 0 0;
+      }
+      .record-toolbar {
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .record-toolbar select {
+        min-width: 140px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--paper);
+        color: var(--ink);
+        padding: 9px 10px;
+        font: inherit;
+        font-size: 0.8rem;
+      }
+      .record-groups {
+        flex-wrap: wrap;
+        gap: 7px;
+        margin: 4px 0 10px;
+      }
+      .record-group[aria-pressed="true"] {
+        border-color: var(--outline);
+        background: var(--wash);
+        color: var(--teal);
+      }
+      .record-review {
+        margin-top: 12px;
+        border: 0;
+        border-radius: 10px;
+        background: var(--teal);
+        color: white;
+        padding: 9px 12px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.78rem;
+      }
+      .record-review:disabled { opacity: 0.55; cursor: wait; }
+      #panel-map > .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      @media (max-width: 1000px) {
+        .health-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      }
+      @media (max-width: 650px) {
+        .health-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .health-card { padding: 12px; }
+        .maintenance-panel { padding: 15px; }
+        .maintenance-item { align-items: flex-start; }
+        .record-toolbar select { flex: 1 1 140px; }
+      }
     </style>
   </head>
   <body>
@@ -1372,9 +1513,27 @@
               </div>
             </div>
           </section>
+          <section class="health-grid" aria-label="记忆健康概览">
+            <div class="health-card"><strong id="stat-total">—</strong><span>记录总量</span></div>
+            <div class="health-card"><strong id="stat-active">—</strong><span>当前有效</span></div>
+            <div class="health-card attention"><strong id="stat-review">—</strong><span>等待复核</span></div>
+            <div class="health-card"><strong id="stat-handoffs">—</strong><span>任务交接</span></div>
+            <div class="health-card problem"><strong id="stat-unknown">—</strong><span>匿名来源</span></div>
+            <div class="health-card attention"><strong id="stat-issues">—</strong><span>租约与冲突</span></div>
+          </section>
+          <section class="maintenance-panel" aria-labelledby="maintenance-heading">
+            <div class="maintenance-head">
+              <div>
+                <h2 id="maintenance-heading">维护队列</h2>
+                <p id="maintenance-summary">等待完整性检查</p>
+              </div>
+              <button class="quiet-button" id="maintenance-refresh" type="button">重新检查</button>
+            </div>
+            <div class="maintenance-list" id="maintenance-list">
+              <div class="maintenance-empty">正在检查记录与任务…</div>
+            </div>
+          </section>
           <div class="stats" aria-label="记忆统计">
-            <div class="stat"><strong id="stat-total">—</strong><span>全部记录</span></div>
-            <div class="stat"><strong id="stat-active">—</strong><span>有效记录</span></div>
             <div class="stat"><strong id="stat-tasks">—</strong><span>进行中任务</span></div>
             <div class="stat"><strong id="stat-agents">—</strong><span>已识别 Agent</span></div>
           </div>
@@ -1384,6 +1543,25 @@
           </div>
           <section class="explorer" aria-label="记忆记录浏览器">
             <div class="record-column">
+              <div class="record-toolbar">
+                <select id="record-scope" aria-label="按作用域筛选">
+                  <option value="">所有作用域</option>
+                </select>
+                <select id="record-status" aria-label="按状态筛选">
+                  <option value="">所有状态</option>
+                  <option value="active">有效</option>
+                  <option value="needs_review">等待复核</option>
+                  <option value="archived">已归档</option>
+                  <option value="superseded">已替代</option>
+                  <option value="forgotten">已撤回</option>
+                </select>
+              </div>
+              <div class="record-groups" role="group" aria-label="记录分组">
+                <button class="record-group" type="button" data-group="all" aria-pressed="true">全部</button>
+                <button class="record-group" type="button" data-group="knowledge" aria-pressed="false">长期知识</button>
+                <button class="record-group" type="button" data-group="handoff" aria-pressed="false">任务交接</button>
+                <button class="record-group" type="button" data-group="review" aria-pressed="false">待复核</button>
+              </div>
               <div class="search-row">
                 <input
                   id="record-search"

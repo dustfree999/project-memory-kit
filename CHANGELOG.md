@@ -6,6 +6,10 @@ All notable changes to this project are documented here. Version numbers are pro
 
 ### Added
 
+- Schema 3 memory maintenance: records move to `needs_review` when tracked dependencies change or a configured verification interval expires; `verify-record` restores them only after human validation.
+- Topic-key conflict checks for decisions and constraints, with client/session provenance and task owner, session, and revision checks for safer cross-session handoffs.
+- Scope registry and `maintenance` reporting for review queues, topic conflicts, unknown writers, expired leases, and archivable records.
+- Dashboard maintenance queue, scope/status/kind filters, record provenance, and an explicit human-confirmed review action.
 - Python 3.10+ standard-library-only CLI for file-based project memory, including: `init`, `install`, `now`, `context`, `search`, `get`, `list`, `remember`, `update`, `history`, `supersede`, `forget`, `ask`, `resolve`, `verify-record`, `gc`, `export`, and `events`.
 - Markdown records as the source of truth, with a rebuildable SQLite index and generated projections (`NOW.md`, `MEMORY.md`, `BOARD.md`, `HANDOFF.md`, `CURRENT.json`).
 - Memory kinds for facts, decisions, constraints, lessons, handoffs, questions, and notes, with keyword ranking, scopes, expiry, pinning, and file-hash staleness checks.

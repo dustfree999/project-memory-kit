@@ -16,9 +16,9 @@ description: 恢复本项目开工上下文、检索共享记忆、记录事实�
 每次调用记忆 CLI 都要在子命令前传入当前客户端的 `--client` 参数，例如 Codex 使用 `python memory.py --client codex now`。沿用宿主规则中的身份，任务负责人仍用 `--actor` 指定。收到暂停提示就跳过后续记忆操作。
 
 ```sh
-python memory.py now
-python memory.py context "接下来要做的事" --budget 6000
-python memory.py search "相关关键词"
+python memory.py --client <当前客户端> now
+python memory.py --client <当前客户端> context "接下来要做的事" --budget 6000
+python memory.py --client <当前客户端> search "相关关键词"
 ```
 
 `now` 默认 1400 字符，`context` 默认 6000 字符，均有候选和条数限制；
@@ -34,11 +34,11 @@ python memory.py search "相关关键词"
 项目或当前 Agent 的记忆访问暂停时，不调用 `remember`、`update`、任务租约或 `handoff`，也不直接写入投影文件。用户明确要求本次不读取记忆时，同时暂停记忆写入。记忆控制台由 `python memory.py dashboard` 启动。
 
 ```sh
-python memory.py remember --kind decision --title "选型" --body "结论及理由" --source "出处"
-python memory.py update <id> --body "更清楚的措辞" --reason "仅改表述"
-python memory.py history <id>
-python memory.py remember --kind fact --title "新结论" --body "已核验的结论" --supersedes <old-id>
-python memory.py supersede <old-id> <new-id>
+python memory.py --client <当前客户端> remember --kind decision --title "选型" --body "结论及理由" --source "出处" --topic-key "稳定主题"
+python memory.py --client <当前客户端> update <id> --body "更清楚的措辞" --reason "仅改表述"
+python memory.py --client <当前客户端> history <id>
+python memory.py --client <当前客户端> remember --kind fact --title "新结论" --body "已核验的结论" --supersedes <old-id>
+python memory.py --client <当前客户端> supersede <old-id> <new-id>
 ```
 
 措辞或元数据用 `update`，结论变化用 `remember --supersedes`；若新旧记录均已存在，
@@ -52,10 +52,10 @@ python memory.py supersede <old-id> <new-id>
 A 收工先写 handoff，再 release；B 接手先 claim，再 resume，最后重新核验现状。
 
 ```sh
-python memory.py --actor worker-a handoff --task <task-id> --to worker-b --summary "当前断点" --completed "已完成" --tried-failed "尝试失败及原因" --next "下一步" --open-question "待决问题"
-python memory.py --actor worker-a task-release <task-id>
-python memory.py --actor worker-b task-claim <task-id> --lease-minutes 30
-python memory.py --actor worker-b resume <task-id>
+python memory.py --client <当前客户端> --actor worker-a handoff --task <task-id> --to worker-b --summary "当前断点" --completed "已完成" --tried-failed "尝试失败及原因" --next "下一步" --open-question "待决问题"
+python memory.py --client <当前客户端> --actor worker-a task-release <task-id>
+python memory.py --client <当前客户端> --actor worker-b task-claim <task-id> --lease-minutes 30
+python memory.py --client <当前客户端> --actor worker-b resume <task-id>
 ```
 
 结束前留下可接续的摘要、已完成、失败路径、验证结果、下一步和待决问题。

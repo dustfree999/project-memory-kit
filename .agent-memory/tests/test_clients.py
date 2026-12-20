@@ -268,9 +268,12 @@ class ClientTests(unittest.TestCase):
             self.assertTrue(result["isError"])
             self.assertIn("PermissionError", result["content"][0]["text"])
         self.assertEqual(store.get_task(task_id).as_dict(), started_task)
-        released = json.loads(text(exchange(alpha, "worker-a", self.other_cwd, [
+        reclaimed, released = exchange(alpha, "worker-a", self.other_cwd, [
+            ("memory_task_claim", {"id": task_id}),
             ("memory_task_release", {"id": task_id}),
-        ])[0]))
+        ])
+        text(reclaimed)
+        released = json.loads(text(released))
         self.assertEqual(released["state"], "pending")
         self.assertIsNone(released["owner"])
         self.assertIsNone(released["lease_until"])

@@ -13,11 +13,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import memory  # noqa: E402
 
-MAX_RECORDS = 300
+MAX_RECORDS = 500
 
 
 def state(store: memory.MemoryStore) -> dict:
     access = store.config()["memory_access"]
+    maintenance = store.maintenance()
     now = memory.utc_now()
     with store._connect() as connection:
         rows = connection.execute(
@@ -82,6 +83,10 @@ def state(store: memory.MemoryStore) -> dict:
             "summary": task.summary,
             "next_action": task.next_action,
             "updated_at": task.updated_at,
+            "scope": task.scope,
+            "revision": task.revision,
+            "lease_until": task.lease_until,
+            "lease_expired": bool(task.lease_until and task.lease_until <= now),
         }
         for task in store.list_tasks()
     ]
@@ -100,6 +105,9 @@ def state(store: memory.MemoryStore) -> dict:
         },
         "records_shown": len(records),
         "record_limit": MAX_RECORDS,
+        "scopes": maintenance["by_scope"],
+        "scope_registry": maintenance["scope_registry"],
+        "maintenance": maintenance,
         "records": records,
         "tasks": tasks,
         "events": events,
@@ -217,6 +225,11 @@ def make_handler(root: Path, token: str):
                         store.set_memory_access(None, agent=name, action="add")
                     else:
                         raise ValueError("Unknown agent action")
+                elif route == "/api/records/review":
+                    record_id = str(payload.get("id", "")).strip()
+                    if not record_id or payload.get("confirmed") is not True:
+                        raise ValueError("必须在人工检查内容后明确确认复核")
+                    store.mark_verified(record_id, agent="dashboard-user")
                 else:
                     self.send_error(404)
                     return
