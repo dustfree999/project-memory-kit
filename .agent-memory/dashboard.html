@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="dashboard-token" content="__PROJECT_MEMORY_TOKEN__" />
     <title>项目记忆控制台</title>
     <style>
@@ -1414,6 +1414,223 @@
         .maintenance-item { align-items: flex-start; }
         .record-toolbar select { flex: 1 1 140px; }
       }
+
+      /* Workbench refresh: restrained local developer console */
+      :root {
+        --ink: #172329;
+        --muted: #6a777d;
+        --soft: #46545a;
+        --line: #d6dde0;
+        --line-strong: #b9c4c8;
+        --surface: #f3f5f5;
+        --paper: #ffffff;
+        --field-bg: #fbfcfc;
+        --wash: #edf3f2;
+        --teal: #176b68;
+        --deep: #203239;
+        --radius-chip: 2px;
+        --radius-tight: 3px;
+        --radius-control: 4px;
+        --radius-card: 4px;
+        --radius-panel: 4px;
+        --radius-pill: 4px;
+        --sans: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+        --display: var(--sans);
+      }
+      html {
+        background: var(--surface);
+      }
+      body {
+        background: var(--surface);
+        font-size: 13px;
+      }
+      .topbar {
+        min-height: 58px;
+        padding: 0 26px;
+        background: var(--deep);
+        border-bottom: 1px solid #314a52;
+      }
+      .brand {
+        min-width: 215px;
+      }
+      .topbar .brand-title {
+        color: #eef5f5;
+      }
+      .topbar .brand-subtitle {
+        color: #9ab0b2;
+        letter-spacing: .08em;
+      }
+      .project-path {
+        max-width: 60vw;
+      }
+      main {
+        max-width: 1440px;
+        padding: 22px 26px 52px;
+      }
+      .intro {
+        margin-bottom: 18px;
+      }
+      h1 {
+        font-size: 27px;
+        letter-spacing: -.035em;
+      }
+      .intro p {
+        margin-top: 5px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .tabs {
+        gap: 20px;
+        margin-bottom: 18px;
+      }
+      .tab {
+        padding: 9px 0 11px;
+        font-size: 13px;
+      }
+      .flow-panel {
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-card);
+        padding: 16px 18px 18px;
+      }
+      .flow-panel .section-head p {
+        color: var(--muted);
+      }
+      .flow {
+        margin-top: 13px;
+      }
+      .flow-node {
+        min-height: 91px;
+        background: var(--surface);
+        border-color: var(--line-strong);
+        border-radius: var(--radius-control);
+        color: var(--ink);
+      }
+      .flow-node[data-state="off"] {
+        background: #f5ece9;
+        border-color: #c99a8e;
+        color: var(--danger);
+      }
+      .node-caption,
+      .flow-node[data-state="off"] .node-caption {
+        color: var(--muted);
+      }
+      .node-detail,
+      .flow-node[data-state="off"] .node-detail {
+        color: var(--soft);
+      }
+      .node-select {
+        color: var(--ink);
+        border-color: var(--line-strong);
+      }
+      .connector {
+        background: var(--line-strong);
+      }
+      .connector:after {
+        border-color: var(--muted);
+      }
+      .connector.closed {
+        background: repeating-linear-gradient(90deg, #c48c7b 0 4px, transparent 4px 8px);
+      }
+      .health-grid {
+        gap: 1px;
+        margin: 14px 0 12px;
+        border-radius: var(--radius-control);
+      }
+      .health-card {
+        padding: 13px 14px;
+      }
+      .health-card strong {
+        font-family: var(--sans);
+        font-size: 21px;
+        font-variant-numeric: tabular-nums;
+      }
+      .maintenance-panel,
+      .manage-section,
+      .explorer {
+        border-radius: var(--radius-card);
+        box-shadow: none;
+      }
+      .maintenance-panel {
+        margin: 12px 0 22px;
+        padding: 15px 17px;
+      }
+      .maintenance-action,
+      .record-group,
+      .quiet-button,
+      .refresh-button {
+        border-radius: var(--radius-control);
+      }
+      .stats {
+        margin-bottom: 22px;
+        border-radius: var(--radius-control);
+      }
+      .stat {
+        padding: 12px 14px;
+      }
+      .stat strong {
+        font-family: var(--sans);
+        font-size: 20px;
+        font-variant-numeric: tabular-nums;
+      }
+      .explorer {
+        min-height: 420px;
+        border-radius: var(--radius-card);
+      }
+      .record-list {
+        max-height: 420px;
+      }
+      .record-row {
+        padding: 11px 13px;
+      }
+      .record-row[aria-current="true"] {
+        box-shadow: inset 3px 0 var(--teal);
+      }
+      .detail-title,
+      .manage-section-head h2,
+      .section-head h2 {
+        font-family: var(--sans);
+        letter-spacing: -.02em;
+      }
+      .detail-title {
+        font-size: 19px;
+      }
+      .task-list,
+      .event-list {
+        border-radius: var(--radius-control);
+      }
+      .task-card {
+        padding: 13px;
+      }
+      .manage-section-head {
+        padding: 15px 17px 12px;
+      }
+      .project-control,
+      .isolation-body {
+        padding: 16px 17px;
+      }
+      .agent-form {
+        padding: 11px 15px;
+      }
+      .agent-list {
+        padding: 2px 15px;
+      }
+      .command-code {
+        border-radius: var(--radius-control);
+      }
+      @media (max-width: 680px) {
+        .topbar {
+          padding: 11px 15px;
+        }
+        main {
+          padding: 18px 14px 42px;
+        }
+        .flow-panel {
+          padding: 14px;
+        }
+      }
+
     </style>
   </head>
   <body>
@@ -1422,7 +1639,7 @@
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"><b></b><em></em><i></i></span
           ><span class="brand-title"
-            >项目记忆<span class="brand-subtitle">AGENT MEMORY CONSOLE</span></span
+            >项目记忆<span class="brand-subtitle">LOCAL PROJECT WORKBENCH</span></span
           >
         </div>
         <div class="project-path" id="project-path">读取项目目录…</div>
@@ -1442,8 +1659,8 @@
         <div id="workspace" hidden>
         <div class="intro">
           <div>
-            <h1>项目记忆</h1>
-            <p>查看项目记录与交接，选择哪些 Agent 可以带着记忆工作。</p>
+            <h1>项目工作台</h1>
+            <p>查看项目状态、记忆记录、交接和 Agent 访问权限。</p>
           </div>
           <div class="intro-actions">
             <label class="theme-picker">
@@ -1468,7 +1685,7 @@
             aria-controls="panel-map"
             type="button"
           >
-            记忆地图</button
+            总览</button
           ><button
             class="tab"
             id="tab-agents"
@@ -1476,14 +1693,14 @@
             aria-controls="panel-agents"
             type="button"
           >
-            Agent 管理
+            访问控制
           </button>
         </nav>
         <section class="panel" id="panel-map">
           <section class="flow-panel" aria-labelledby="flow-heading">
             <div class="section-head">
-              <h2 id="flow-heading">记忆访问预览</h2>
-              <p>按项目和 Agent 规则预览，单次启动可另行关闭</p>
+              <h2 id="flow-heading">访问路径</h2>
+              <p>根据项目规则和 Agent 身份计算当前访问结果</p>
             </div>
             <div class="flow">
               <div class="flow-node" id="node-agent">

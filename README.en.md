@@ -43,7 +43,7 @@ The kit stays small: a Python CLI, one MCP server, an optional session hook, and
 
 Run `python memory.py dashboard` to view project memory, tasks, and write events, and to manage project-wide or per-agent access. The console binds only to `127.0.0.1` and generates a random token for each launch.
 
-Choose Sage, Night Voyage, Warm Paper, Graphite, or Amber Terminal in the dashboard. Your browser remembers the selected theme.
+The dashboard uses a restrained local workbench layout with optional theme accents. Your browser remembers the selected style.
 
 The kit also includes deterministic memory maintenance. When tracked files change or a verification interval expires, a record moves to `needs_review` and leaves normal retrieval until a person checks it. Decisions and constraints can use stable `topic_key` values to detect same-topic conflicts. Task updates check owner, session, and revision, and handoffs for closed tasks leave the default context. The `maintenance` command and dashboard report review items, conflicts, unknown writers, expired leases, and archivable records without invoking an LLM to rewrite memory.
 
@@ -51,9 +51,9 @@ The kit also includes deterministic memory maintenance. When tracked files chang
 
 These screenshots use a fictional test project and contain no real project memory.
 
-| Memory map | Agent management | Amber Terminal |
+| Project overview | Access controls | Graphite |
 |---|---|---|
-| [![Memory map](site/assets/screenshots/memory-map.png)](site/assets/screenshots/memory-map.png) | [![Agent management](site/assets/screenshots/agent-management.png)](site/assets/screenshots/agent-management.png) | [![Amber Terminal theme](site/assets/screenshots/amber-terminal.png)](site/assets/screenshots/amber-terminal.png) |
+| [![Project overview](site/assets/screenshots/memory-workbench.png)](site/assets/screenshots/memory-workbench.png) | [![Access controls](site/assets/screenshots/access-controls.png)](site/assets/screenshots/access-controls.png) | [![Graphite theme](site/assets/screenshots/graphite-workbench.png)](site/assets/screenshots/graphite-workbench.png) |
 
 Static product introduction: [中文首页](https://dustfree999.github.io/project-memory-kit/) · [English page](https://dustfree999.github.io/project-memory-kit/index.en.html)
 

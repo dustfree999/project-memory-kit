@@ -51,9 +51,9 @@ https://raw.githubusercontent.com/dustfree999/project-memory-kit/main/docs/INSTA
 
 以下图片使用虚构测试项目生成，不包含真实项目记忆。
 
-| 记忆地图 | Agent 管理 | 琥珀终端 |
+| 项目总览 | 访问控制 | 石墨 |
 |---|---|---|
-| [![记忆地图](site/assets/screenshots/memory-map.png)](site/assets/screenshots/memory-map.png) | [![Agent 管理](site/assets/screenshots/agent-management.png)](site/assets/screenshots/agent-management.png) | [![琥珀终端主题](site/assets/screenshots/amber-terminal.png)](site/assets/screenshots/amber-terminal.png) |
+| [![项目总览](site/assets/screenshots/memory-workbench.png)](site/assets/screenshots/memory-workbench.png) | [![访问控制](site/assets/screenshots/access-controls.png)](site/assets/screenshots/access-controls.png) | [![石墨主题](site/assets/screenshots/graphite-workbench.png)](site/assets/screenshots/graphite-workbench.png) |
 
 静态产品介绍页：[中文首页](https://dustfree999.github.io/project-memory-kit/) · [English page](https://dustfree999.github.io/project-memory-kit/index.en.html)
 
