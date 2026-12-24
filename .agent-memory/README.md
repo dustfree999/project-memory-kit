@@ -8,10 +8,12 @@
 
 ```bash
 python memory.py init
-python memory.py now
-python memory.py context "任务描述"
+python memory.py --client codex now
+python memory.py --client codex context "任务描述" --brief --budget 2000
 python memory.py install --target "existing project"
 ```
+
+开工时按需选择一条读取命令。用 `now` 查看概览，用 `context` 检索具体任务。将示例中的 `codex` 换成当前客户端的名称。
 
 根 memory.py、agent-memory 与 agent-memory.cmd 按自身目录定位，不依赖当前工作目录。
 MCP 可直接启动 `.agent-memory/mcp_server.py`；init/install 合并项目 `.mcp.json`

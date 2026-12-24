@@ -74,7 +74,7 @@ python memory.py install --target /path/to/existing-project --clients kimi-code
 
 ## MCP 协作身份
 
-`AGENT_NAME` / actor 是租约和交接的协作身份，**不是认证或权限边界**。默认身份可能随 MCP 重连或新进程改变，因此结束工作时应先 `memory_handoff`，再 `memory_task_release`，不要依赖下一条连接自动成为同一 owner。需要跨重启恢复同一 owner 时，为每个 agent 显式设置稳定且互不相同的 `AGENT_NAME`；多个并发 agent 不得共用同一个身份。
+`AGENT_NAME` / actor 是租约和交接的协作身份，**不是认证或权限边界**。默认身份可能随 MCP 重连或新进程改变，因此收工时用 `memory_handoff` 一次传入 `revision` 和 `release`。仅在省略 `release` 后需单独释放时调用 `memory_task_release`。不要依赖下一条连接自动成为同一 owner。需要跨重启恢复同一 owner 时，为每个 agent 显式设置稳定且互不相同的 `AGENT_NAME`；多个并发 agent 不得共用同一个身份。
 
 进程级身份也不是调用级隔离：多个子 agent 若复用同一 MCP 连接/进程，仍会共享 actor。本接口没有统一 actor 调用参数。并发时使用独立服务进程和不同 `AGENT_NAME`，或改用 CLI 显式 `--actor`；本轮验收只覆盖跨客户端/独立进程接力。
 
@@ -94,10 +94,10 @@ python memory.py install --target /path/to/existing-project --clients kimi-code
 
 Agent A：
 
-> 确认当前目录是可丢弃的验收项目。依次实际调用 `memory_task_start`（`id="tmp-host-relay"`，`title="虚构宿主验收"`，`goal="验证真实 MCP 接力"`）、`memory_remember`（`kind="note"`，`title="虚构验收记录"`，`body="仅用于一次性宿主验收"`，`source="disposable host acceptance"`）、`memory_handoff`（`task="tmp-host-relay"`，`summary="A 已写入虚构记录"`，`tried_failed=["无；虚构验收"]`，`next=["B 领取并恢复"]`），最后调用 `memory_task_release`（`id="tmp-host-relay"`，`state="pending"`）。展示每次真实 tool call 和返回 id。
+> 确认当前目录是可丢弃的验收项目。依次实际调用 `memory_task_start`（`id="tmp-host-relay"`，`title="虚构宿主验收"`，`goal="验证真实 MCP 接力"`）、`memory_remember`（`kind="note"`，`title="虚构验收记录"`，`body="仅用于一次性宿主验收"`，`source="disposable host acceptance"`）、`memory_handoff`（`task="tmp-host-relay"`，`summary="A 已写入虚构记录"`，`tried_failed=["无；虚构验收"]`，`next=["B 领取并恢复"]`，`revision` 使用建任务时返回的版本，`release="pending"`）。展示每次真实 tool call 和返回 id。
 
 Agent B：
 
-> 确认这是同一可丢弃验收项目。实际调用 `memory_task_claim`（`id="tmp-host-relay"`，`lease_minutes=30`），再调用 `memory_resume`（`task="tmp-host-relay"`）。展示真实 tool call、返回的交接内容；若未看到 A 的虚构记录，报告失败，不要补写来伪造成功。
+> 确认这是同一可丢弃验收项目。实际调用 `memory_task_claim`（`id="tmp-host-relay"`，`lease_minutes=30`，`resume=true`）。展示真实 tool call、返回的 `revision` 和 `handoff` 内容；若需要单独回看交接再调用 `memory_resume`（`task="tmp-host-relay"`）。若未看到 A 的虚构记录，报告失败，不要补写来伪造成功。
 
 验收结束后可删除整个临时目录。通过某个宿主的一次验收也只覆盖该宿主、版本和配置表面，不能外推到矩阵中的其他客户端。

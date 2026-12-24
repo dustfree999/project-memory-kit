@@ -56,9 +56,7 @@ def load_context(agent: str, client: str) -> str:
 
         if not memory.agent_memory_enabled(agent, client=client):
             return ""
-        store = memory.MemoryStore()
-        store.refresh_projections()
-        return (store.home / "NOW.md").read_text(encoding="utf-8")
+        return memory.MemoryStore().now()
     except Exception:
         return ""
 

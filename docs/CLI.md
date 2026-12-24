@@ -170,13 +170,23 @@ python .agent-memory/memory.py index
 
 ## 读取
 
-### `now`
+### `now [--context QUERY] [--budget N]`
 
 ```bash
 python .agent-memory/memory.py now
 ```
 
-每次重新生成并打印 `NOW.md` 热卡片。默认上限 1400 字符，见 `config.json` 的 `now_budget`。内容包括活动任务、约束、待决问题、最近交接、近期决策和需要重新确认的记录。
+每次复核记录后刷新并打印 `NOW.md` 热卡片。默认上限 1400 字符，见 `config.json` 的 `now_budget`。内容包括活动任务、约束、待决问题、最近交接、近期决策和需要重新确认的记录。复核引起状态变化时同步更新其余投影。
+
+只需任务上下文时直接运行 `python .agent-memory/memory.py --client codex context "任务描述" --budget 2000`。按宿主替换 `codex`。上下文不足时再扩大预算或定向检索。
+
+若项目协议要求先看概览再检索任务，用一条命令完成两步，两段输出共用一次复核和任务列表。
+
+```bash
+python .agent-memory/memory.py --client codex now --context "接手登录重构" --budget 2000
+```
+
+`--budget` 仅设置后半段任务上下文的字符上限。概览仍使用 `now_budget`。
 
 ### `context [query]`
 
@@ -185,7 +195,7 @@ python .agent-memory/memory.py context "接手登录重构"
 python .agent-memory/memory.py context --scope backend/auth --budget 4000
 ```
 
-生成有硬字符预算的上下文。默认 6000 字符，见 `context_budget`；`--budget` 覆盖本次调用。`--scope` 限定作用域；`--json` 输出 `{"context": "..."}`。
+生成有硬字符预算的上下文。默认 6000 字符，见 `context_budget`；`--budget` 覆盖本次调用。`--brief` 去重并按全文预算截断，默认取项目预算与 2000 字符中的较小值。`--scope` 限定作用域；`--json` 输出 `{"context": "..."}`。
 
 顺序和上限：
 
@@ -440,6 +450,8 @@ python .agent-memory/memory.py handoff \
 
 必填：`--task`、`--summary`。其余字段可重复。`--tried-failed` 是最有价值的字段；`--open-question` 防止疑问跟着交接一起烂掉。`handoff` 接受 `--allow-sensitive`，仅在用户明确确认后使用。
 
+收工或转交时可附加 `--release {pending,active,done,cancelled}` 与 `--revision INT`，在同一次加锁调用中校验任务状态、owner、session 与版本后写入交接并释放租约。若任务文件写入失败，已提交的交接仍保留，重试时通过指纹去重避免产生重复记录。
+
 任务进入 `done` 或 `cancelled` 后，关联 handoff 会归档并离开默认上下文；显式 `resume <task-id>` 仍可回看。
 
 ## 维护
@@ -499,3 +511,9 @@ MCP 暴露 15 个工具，包含 `memory_task_release` 和记录级 `memory_upda
 ## 示例声明
 
 本文所有任务、文件名、决策、端口和命令输出均为虚构示例，不是任何真实项目的业务事实。
+
+## 精简开工与接手
+
+`python memory.py --client codex now --context "任务描述" --brief` 返回合并后的概览和检索结果。指定作用域时用 `python memory.py --client codex context "任务描述" --scope backend --brief`。精简模式默认取项目预算与 2000 字符中的较小值，`--budget` 可指定全文上限。需要完整内容时省略 `--brief` 或按编号 `get`。
+
+`python memory.py --client codex --actor worker-b task-claim <id> --resume` 在领取时返回新的 `revision` 和 `handoff` 正文。没有有效交接时该字段为 `null`。历史交接可用 `resume <id>` 回看。

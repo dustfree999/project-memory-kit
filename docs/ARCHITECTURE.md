@@ -248,7 +248,7 @@ python .agent-memory/memory.py supersede <旧id> <新id>
 
 ## 并发与持久化
 
-- 写入用 `.lock` 文件锁：Windows 用 `msvcrt.locking`，POSIX 用 `fcntl.flock`；
+- 写入使用 `.lock` 文件锁。Windows 使用 `msvcrt.locking` 非阻塞尝试，遇到锁冲突从 2 毫秒开始退避，每次最多等待 25 毫秒，总等待期限为 10 秒。POSIX 使用 `fcntl.flock`。
 - 文件写入用临时文件 + `os.replace`，Windows 上对 `PermissionError` 做短退避重试；
 - SQLite 连接超时 15 秒，索引只是派生数据；
 - 冷启动时如果 schema 版本落后或文件数/索引数不一致，会加锁重建；

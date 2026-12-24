@@ -56,8 +56,8 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 
 | 工具 | 作用 | 主要参数 |
 | --- | --- | --- |
-| `memory_now` | 读取 `NOW.md` 热卡片 | 无 |
-| `memory_context` | 生成有字符预算的上下文 | `query`、`scope`、`budget` |
+| `memory_now` | 复核记录后刷新并返回项目概览 | 无 |
+| `memory_context` | 生成有字符预算的上下文 | `query`、`scope`、`budget`、`brief` |
 | `memory_search` | 按相关度/重要性/近因检索 | `query`、`scope`、`kind`（单个）、`limit` |
 | `memory_get` | 按 id 取记录全文 | `id`（必填） |
 | `memory_remember` | 写入长期记忆 | `kind`、`title`、`body`（必填）；`scope`、`tags`、`source`、`confidence`、`supersedes`、`topic_key`、`applies_to`、`allow_sensitive` |
@@ -66,9 +66,9 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 | `memory_tasks` | 列出任务 | 无 |
 | `memory_task_start` | 新建并持有任务 | `id`、`title`、`goal`（必填）、`next_action`、`scope` |
 | `memory_task_update` | 更新任务进展 | `id`（必填）、`summary`、`next_action`、`state`、`blocked_reason`、`revision`、`takeover` |
-| `memory_task_claim` | 领取任务租约 | `id`（必填）、`lease_minutes` |
+| `memory_task_claim` | 领取任务租约 | `id`（必填）、`lease_minutes`、`resume` |
 | `memory_task_release` | 交接后释放任务租约 | `id`（必填）；`state` 可选 `pending`/`active`/`done`/`cancelled`，默认 `pending` |
-| `memory_handoff` | 写入交接 | `task`、`summary`（必填）；`to`、`completed`、`next`、`blockers`、`files`、`validation`、`tried_failed`、`open_questions`、`allow_sensitive` |
+| `memory_handoff` | 写入交接 | `task`、`summary`（必填）；`release`、`revision`、`to`、`completed`、`next`、`blockers`、`files`、`validation`、`tried_failed`、`open_questions`、`allow_sensitive` |
 | `memory_resume` | 读取最近交接 | `task`（可选）、`include_archived` |
 | `memory_verify` | 完整性检查 | 无 |
 
@@ -86,7 +86,7 @@ Claude Code、Cursor、当前 Copilot 等使用 `mcpServers` 的表面，配置�
 
 | URI | 内容 |
 | --- | --- |
-| `memory://now` | `NOW.md` 热卡片；不存在时重建投影 |
+| `memory://now` | 和 `memory_now` 共用实时复核和概览生成逻辑 |
 | `memory://handoff` | 最近一条未过期交接正文；没有时返回提示 |
 | `memory://index` | `MEMORY.md` 一行索引；不存在时重建投影 |
 
@@ -118,3 +118,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
 ## 示例声明
 
 本文路径、任务和配置片段均为示意或虚构，不是任何真实项目的业务事实。
+
+## 精简开工与接手
+
+`memory_context` 的 `brief: true` 返回一份去重上下文，默认最多 2000 字符，`budget` 覆盖全文。`memory_task_claim` 的 `resume: true` 在领取成功时同时返回 `revision` 和 `handoff`，后者为对应任务的有效交接正文或 `null`。

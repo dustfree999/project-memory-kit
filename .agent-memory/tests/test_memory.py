@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -188,6 +189,82 @@ class MemoryTestCase(unittest.TestCase):
 
     # -- 上下文预算 --------------------------------------------------------
 
+    def test_now_refreshes_review_state_without_rewriting_unrelated_views(self) -> None:
+        dependency = self.tmp / "rules.txt"
+        dependency.write_text("old", encoding="utf-8")
+        record = self.store.remember(
+            kind="constraint", title="Inventory", body="Use the old inventory rule",
+            agent="worker", source="rules.txt", applies_to=["rules.txt"],
+            topic_key="inventory.rule",
+        )
+        with patch.object(memory, "atomic_write", wraps=memory.atomic_write) as write:
+            self.assertIn(record.body, self.store.now())
+            self.assertTrue(all(call.args[0].name == "NOW.md" for call in write.call_args_list))
+        dependency.write_text("new", encoding="utf-8")
+        self.assertNotIn(record.body, self.store.now())
+        self.assertEqual(self.store.get(record.id).status, "needs_review")
+        current = json.loads((self.store.home / "CURRENT.json").read_text(encoding="utf-8"))
+        self.assertEqual(current["counts"]["needs_review_records"], 1)
+
+    def test_context_reuses_shared_dependency_only_within_one_read(self) -> None:
+        dependency = self.tmp / "inventory.txt"
+        dependency.write_text("one", encoding="utf-8")
+        for name in ("north", "south"):
+            self.store.remember(
+                kind="fact", title=name, body=f"warehouse {name} enabled", agent="worker",
+                applies_to=["inventory.txt"],
+            )
+        original = Path.read_bytes
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=original) as reads:
+            result = self.store.context("warehouse")
+            self.assertIn("warehouse north enabled", result)
+            self.assertIn("warehouse south enabled", result)
+            self.assertEqual(sum(call.args[0] == dependency for call in reads.call_args_list), 1)
+        dependency.write_text("two", encoding="utf-8")
+        result = self.store.context("warehouse")
+        self.assertNotIn("warehouse north enabled", result)
+        self.assertNotIn("warehouse south enabled", result)
+
+    def test_combined_startup_matches_separate_reads_and_refreshes(self) -> None:
+        dependency = self.tmp / "inventory.txt"
+        dependency.write_text("one", encoding="utf-8")
+        record = self.store.remember(
+            kind="decision", title="Inventory rule", body="warehouse north enabled",
+            agent="worker", topic_key="inventory.north", applies_to=["inventory.txt"],
+        )
+        self.store.task_start(task_id="stock", title="Warehouse", goal="Count", agent="worker")
+        self.store.handoff(task_id="stock", agent="worker", summary="Resume the count")
+        base = ["--project-root", str(self.tmp), "--client", "codex"]
+
+        def read(*args: str) -> str:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(memory.main(base + list(args)), 0)
+                return output.getvalue()
+
+        with patch.object(memory, "utc_now", return_value=memory.utc_now()):
+            expected = read("now") + read("context", "warehouse", "--budget", "1300")
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as reads:
+                combined = read("now", "--context", "warehouse", "--budget", "1300")
+            self.assertEqual(combined, expected)
+            self.assertEqual(sum(call.args[0] == dependency for call in reads.call_args_list), 1)
+        self.assertIn("warehouse north enabled", combined)
+        self.assertIn("Resume the count", combined)
+        dependency.write_text("two", encoding="utf-8")
+        self.store.task_release("stock", agent="worker", state="done")
+        refreshed = read("now", "--context", "warehouse")
+        self.assertNotIn("warehouse north enabled", refreshed)
+        self.assertNotIn("Resume the count", refreshed)
+        self.assertEqual(self.store.get(record.id).status, "needs_review")
+
+    def test_combined_startup_honors_pause_before_opening_store(self) -> None:
+        self.store.set_memory_access(False, agent="codex")
+        with patch.object(memory, "MemoryStore", side_effect=AssertionError("store opened")), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as output:
+            status = memory.main(["--project-root", str(self.tmp), "--client", "codex",
+                                  "now", "--context", "inventory"])
+        self.assertEqual(status, 2)
+        self.assertEqual(output.getvalue(), "")
+
     def test_context_always_includes_constraints(self) -> None:
         self.store.remember(
             kind="constraint", title="不得提交密钥", body="任何情况下都不行。",
@@ -293,6 +370,180 @@ class MemoryTestCase(unittest.TestCase):
         self.assertIn("verify", report)
 
     # -- 交接 --------------------------------------------------------------
+
+    def test_handoff_release_checks_owner_session_and_revision_before_writing(self) -> None:
+        task = self.store.task_start(task_id="count", title="Count", goal="Verify",
+                                     agent="worker", session_id="first")
+        for actor, session, revision, error in (
+            ("other", "first", task.revision, PermissionError),
+            ("worker", "second", task.revision, PermissionError),
+            ("worker", "first", task.revision + 1, ValueError),
+        ):
+            with self.subTest(actor=actor, session=session, revision=revision), self.assertRaises(error):
+                self.store.handoff(task_id=task.id, agent=actor, session_id=session, summary="Ready",
+                                   release="done", expected_revision=revision)
+        self.assertIsNone(self.store.latest_handoff(task.id, include_archived=True))
+        self.assertEqual(self.store.get_task(task.id), task)
+
+    def test_handoff_release_keeps_lease_on_failed_write_and_allows_retry(self) -> None:
+        task = self.store.task_start(task_id="count", title="Count", goal="Verify", agent="worker")
+        with patch.object(memory, "atomic_write", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.store.handoff(task_id=task.id, agent="worker", summary="Ready", release="pending")
+        self.assertEqual(self.store.get_task(task.id), task)
+        self.assertIsNone(self.store.latest_handoff(task.id))
+        self.store.handoff(task_id=task.id, agent="worker", summary="Ready", release="pending")
+        released = self.store.get_task(task.id)
+        self.assertEqual(released.state, "pending")
+        self.assertIsNone(released.owner)
+        self.assertIsNone(released.lease_until)
+        self.assertEqual(released.revision, task.revision + 1)
+        self.store.task_claim(task.id, agent="next-worker")
+        self.assertIn("Ready", self.store.latest_handoff(task.id).body)
+
+    def test_handoff_release_concurrent_close_writes_once(self) -> None:
+        task = self.store.task_start(task_id="count", title="Count", goal="Verify", agent="worker")
+        gate = threading.Barrier(2, timeout=10)
+        outcomes = []
+
+        def close(summary: str) -> None:
+            contender = memory.MemoryStore(self.tmp)
+            gate.wait()
+            try:
+                record = contender.handoff(task_id=task.id, agent="worker", summary=summary,
+                                           release="done", expected_revision=task.revision)
+            except (ValueError, PermissionError):
+                outcomes.append("rejected")
+            else:
+                outcomes.append(record.status)
+
+        threads = [threading.Thread(target=close, args=(summary,)) for summary in ("First", "Second")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+        self.assertCountEqual(outcomes, ["archived", "rejected"])
+        self.assertEqual(self.store.get_task(task.id).revision, task.revision + 1)
+        self.assertIsNone(self.store.latest_handoff())
+        self.assertEqual(len(list(self.store.records_dir.glob("*.md"))), 1)
+        self.assertEqual(self.store.latest_handoff(task.id, include_archived=True).status, "archived")
+        self.assertEqual([item["action"] for item in self.store.events(10)].count("task.release"), 1)
+
+    def test_handoff_release_retry_after_task_write_failure(self) -> None:
+        task = self.store.task_start(task_id="retry-count", title="Count", goal="Verify", agent="worker")
+        arguments = dict(task_id=task.id, agent="worker", summary="Count ready", release="done",
+                         expected_revision=task.revision)
+        with patch.object(self.store, "_write_task", side_effect=OSError("task write failed")):
+            with self.assertRaises(OSError):
+                self.store.handoff(**arguments)
+        self.assertEqual(self.store.get_task(task.id), task)
+        saved = self.store.latest_handoff(task.id)
+        self.assertIsNotNone(saved)
+        self.assertEqual(self.store.handoff(**arguments).id, saved.id)
+        self.assertEqual(len(list(self.store.records_dir.glob("*.md"))), 1)
+        self.assertEqual(self.store.get_task(task.id).state, "done")
+        self.assertEqual(self.store.get(saved.id).status, "archived")
+        actions = [event["action"] for event in self.store.events(10)]
+        self.assertEqual(actions.count("remember"), 1)
+        self.assertEqual(actions.count("task.release"), 1)
+
+    def test_handoff_release_cli_and_mcp(self) -> None:
+        import mcp_server
+
+        task = self.store.task_start(task_id="transfer", title="Count", goal="Verify", agent="worker")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = memory.main(["--project-root", str(self.tmp), "--client", "codex", "--actor", "worker",
+                                  "handoff", "--task", task.id, "--summary", "Count ready", "--json",
+                                  "--release", "pending", "--revision", str(task.revision)])
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(output.getvalue())["status"], "active")
+        self.assertEqual(self.store.get_task(task.id).state, "pending")
+        claimed = self.store.task_claim(task.id, agent="receiver", session_id="second")
+        with patch.object(mcp_server, "_store", return_value=self.store),                 patch.object(mcp_server, "ACTOR", "receiver"), patch.object(mcp_server, "SESSION_ID", "second"):
+            response = mcp_server.call_tool("memory_handoff", {
+                "task": task.id, "summary": "Count verified", "release": "done", "revision": claimed.revision,
+            })
+        self.assertEqual(json.loads(response)["status"], "archived")
+        self.assertEqual(self.store.get_task(task.id).state, "done")
+        self.assertIsNone(self.store.latest_handoff())
+        self.assertIn("Count verified", self.store.latest_handoff(task.id, include_archived=True).body)
+
+    def test_brief_limits_the_whole_reply_and_deduplicates_sections(self) -> None:
+        for kind, label in [('constraint', 'RuleAlpha'), ('question', 'AskAlpha'),
+                            ('decision', 'ChooseAlpha'), ('fact', 'FactAlpha')]:
+            self.store.remember(kind=kind, title=label, body='Orchid ' + label.lower(),
+                                source='guide.txt', topic_key=label.lower(), agent='alice',
+                                pinned=kind == 'question')
+        self.store.task_start(task_id='orchid', title='Orchid work', goal='ship', agent='alice')
+        self.store.handoff(task_id='orchid', agent='alice', summary='RelayAlpha',
+                           tried_failed=['One fallback'], next_steps=['Check the draft'])
+        with patch.object(self.store, 'list_tasks', wraps=self.store.list_tasks) as tasks:
+            text = self.store.context('Orchid', include_now=True, brief=True, budget=2000)
+        self.assertEqual(tasks.call_count, 1)
+        self.assertLessEqual(len(text), 2000)
+        for label in ('RuleAlpha', 'AskAlpha', 'ChooseAlpha', 'FactAlpha', 'RelayAlpha', 'Orchid work'):
+            self.assertEqual(text.count(label), 1, text)
+        self.assertIn('guide.txt', text)
+        self.assertIn('revision', text)
+        short = self.store.context('Orchid', include_now=True, brief=True, budget=118)
+        self.assertLessEqual(len(short), 118)
+        self.assertIn('截断', short)
+        self.assertLessEqual(len(self.store.context(brief=True, budget=5)), 5)
+
+    def test_brief_respects_scope_review_and_isolation(self) -> None:
+        import os
+
+        dep = self.tmp / 'source.txt'
+        dep.write_text('one', encoding='utf-8')
+        self.store.remember(kind='fact', scope='backend', title='Orchid backend',
+                            body='ObsoleteValue', agent='alice', applies_to=['source.txt'])
+        self.store.remember(kind='fact', scope='frontend', title='Orchid frontend',
+                            body='CrossScopeValue', agent='alice')
+        dep.write_text('two', encoding='utf-8')
+        output = self.store.context('Orchid', scope='backend', brief=True)
+        self.assertIn('复核', output)
+        self.assertNotIn('ObsoleteValue', output)
+        self.assertNotIn('CrossScopeValue', output)
+        with patch.dict(os.environ, {'PROJECT_MEMORY_MODE': 'off'}), \
+                patch.object(memory, 'MemoryStore') as factory, \
+                contextlib.redirect_stderr(io.StringIO()):
+            result = memory.main(['--project-root', str(self.tmp), '--client', 'codex',
+                                  'now', '--context', 'Orchid', '--brief'])
+        self.assertNotEqual(result, 0)
+        factory.assert_not_called()
+
+    def test_claim_resume_uses_one_lease_and_only_that_tasks_handoff(self) -> None:
+        import mcp_server
+
+        for identifier in ('orchid', 'other'):
+            self.store.task_start(task_id=identifier, title='Draft', goal='ship', agent='alice')
+            self.store.handoff(task_id=identifier, agent='alice', summary='Text for ' + identifier,
+                               tried_failed=['Previous attempt'], release='pending')
+        before = self.store.get_task('orchid')
+        with patch.object(mcp_server, '_store', return_value=self.store), \
+                patch.object(mcp_server, 'ACTOR', 'bob'), \
+                patch.object(mcp_server, 'SESSION_ID', 'bob-1'), \
+                patch.object(self.store, 'locked', wraps=self.store.locked) as lock:
+            payload = json.loads(mcp_server.call_tool('memory_task_claim',
+                                 {'id': 'orchid', 'resume': True}))
+            self.assertEqual(lock.call_count, 1)
+            brief = mcp_server.call_tool('memory_context', {'brief': True, 'budget': 320})
+            self.assertLessEqual(len(brief), 320)
+            self.assertIn('revision', brief)
+        self.assertEqual(payload['owner'], 'bob')
+        self.assertEqual(payload['revision'], before.revision + 1)
+        self.assertIn('Text for orchid', payload['handoff'])
+        self.assertIn('Previous attempt', payload['handoff'])
+        self.assertNotIn('Text for other', payload['handoff'])
+        self.assertNotIn('handoff', self.store.get_task('orchid').as_dict())
+        with self.assertRaises(PermissionError):
+            self.store.claim_payload('orchid', agent='charlie', resume=True)
+        self.assertEqual(self.store.get_task('orchid').revision, payload['revision'])
+
+    def test_claim_resume_no_handoff_and_plain_claim_shape(self) -> None:
+        self.store.task_start(task_id='fresh', title='Draft', goal='ship', agent='alice')
+        plain = self.store.claim_payload('fresh', agent='alice')
+        self.assertEqual(plain, self.store.get_task('fresh').as_dict())
+        self.assertIsNone(self.store.claim_payload('fresh', agent='alice', resume=True)['handoff'])
 
     def test_handoff_is_resumable(self) -> None:
         self.store.task_start(task_id="t1", title="重构", goal="x", agent="codex")
