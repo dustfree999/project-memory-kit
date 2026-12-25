@@ -13,11 +13,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNTIME_DIRS = {"records", "tasks", "events", "archive", "versions", "integrations"}
+RUNTIME_DIRS = {"records", "tasks", "events", "archive", "versions", "integrations", "checkpoints"}
 # 适配器生成的文件含本机解释器和 server 路径，不随源码发行。
 LOCAL_CLIENT_CONFIGS = {
     ".mcp.json", ".claude/settings.local.json", ".claude/settings.json",
-    ".codex/config.toml", ".cursor/mcp.json", ".gemini/settings.json",
+    ".codex/config.toml", ".codex/hooks.json", ".cursor/mcp.json", ".gemini/settings.json",
     ".kimi-code/mcp.json",
     ".vscode/mcp.json", ".roo/mcp.json", "opencode.json", "opencode.jsonc",
     ".agent-memory/.clients-install.json",

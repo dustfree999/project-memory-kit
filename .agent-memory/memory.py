@@ -1998,6 +1998,7 @@ class MemoryStore:
         self, candidates: Sequence[MemoryRecord], live: Sequence[Task],
         handoff: MemoryRecord | None, *, query: str, scope: str, budget: int,
         review_count: int, include_now: bool,
+        checkpoint: dict[str, Any] | None = None,
     ) -> str:
         """合并开工信息。每条记录占一行，预算覆盖整份输出。"""
         heading = '# NOW · 项目共享记忆' if include_now else '# 项目共享记忆'
@@ -2037,6 +2038,8 @@ class MemoryStore:
             lines.append('当前无活动任务。')
         if handoff is not None and any(self._active([handoff])):
             lines.append(f'- 交接 `{handoff.task_id}` {handoff.agent} — {handoff_digest(handoff.body, 380)}')
+        if checkpoint is not None:
+            lines.append(self._format_checkpoint_line(checkpoint))
         if review_count:
             lines.append(f'- 待复核 {review_count} 条，详情用 maintenance 查看。')
         questions = [rec for rec in ordered if rec.kind == 'question' and rec.id not in seen]
@@ -2126,10 +2129,12 @@ class MemoryStore:
                     if task.state in ("active", "in_progress", "blocked", "pending")
                     and self._task_in_scope(task, scope)]
             handoff = self._latest_handoff(connection, live) if include_handoffs else None
+            checkpoint = self.pending_checkpoint(connection) if include_handoffs else None
 
         if brief:
             return self._brief_context(candidates, live, handoff, query=query, scope=scope,
-                                       budget=budget, review_count=review_count, include_now=include_now)
+                                       budget=budget, review_count=review_count, include_now=include_now,
+                                       checkpoint=checkpoint)
 
         ordered = [record for record, _ in self._rank(candidates, "", scope)]
         constraints = [record for record in ordered if record.kind == "constraint"][:50]
@@ -2205,6 +2210,11 @@ class MemoryStore:
             blocks.append(
                 f"\n## 最近交接（任务 {handoff.task_id or '未关联'}，由 {handoff.agent} 发起）\n"
                 f"{handoff_digest(handoff.body, 700)}\n"
+            )
+        if checkpoint is not None:
+            blocks.append(
+                "\n## 未交接断点\n"
+                f"{self._format_checkpoint_line(checkpoint)}\n"
             )
 
         records = ordered[:12]
@@ -2596,11 +2606,15 @@ class MemoryStore:
                 allow_sensitive=allow_sensitive,
             )
             # 先提交交接记录再写任务文件：任务写入失败时交接仍可检索，重试可走指纹去重。
-            saved = self._remember_locked(record, path, write_projections=(release is None))
+            saved = self._remember_locked(record, path, write_projections=False)
+            self._record_handoff_checkpoint(saved.id, session_id, files)
             if release is not None:
                 self._release_locked(task, agent, release, client, session_id)
                 if release in ("done", "cancelled"):
                     saved = self.get(saved.id)
+            else:
+                with self._connect() as connection:
+                    self._write_projections(connection)
             return saved
 
     def latest_handoff(self, task_id: str = "", *, open_only: bool = True,
@@ -2640,6 +2654,205 @@ class MemoryStore:
         ).fetchone()
         return self._row_to_record(row) if row is not None else None
 
+    def _record_handoff_checkpoint(
+        self, handoff_id: str, session_id: str, files: Iterable[str],
+    ) -> None:
+        """Record workspace state digest at formal handoff time for same-session edit detection."""
+        try:
+            import importlib.util
+
+            hook_path = self.home / "hook.py"
+            if not hook_path.is_file():
+                return
+            spec = importlib.util.spec_from_file_location("_pmk_hook_snap", hook_path)
+            if spec is None or spec.loader is None:
+                return
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            env_git = os.environ.get("PROJECT_MEMORY_CHECKPOINT_GIT", "").strip().casefold()
+            use_git = env_git not in ("0", "false", "no", "off")
+            if use_git and (self.root / ".git").exists():
+                snap = mod.workspace_snapshot(self.root, explicit_files=None, collect_git=True)
+            else:
+                file_list = [str(f) for f in files if str(f).strip()]
+                snap = mod.workspace_snapshot(
+                    self.root,
+                    explicit_files=file_list if file_list else None,
+                    collect_git=False,
+                )
+        except Exception:
+            return
+        entry = {
+            "handoff_id": handoff_id,
+            "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "session_id": str(session_id or "").strip()[:120],
+            **snap,
+        }
+        cp_file = self.home / "checkpoints" / "last-handoff.json"
+        state: dict[str, Any] = {"latest": entry, "sessions": {}}
+        if cp_file.is_file():
+            try:
+                loaded = json.loads(cp_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("sessions"), dict):
+                    state["sessions"] = loaded["sessions"]
+            except (OSError, ValueError):
+                pass
+        state["latest"] = entry
+        if entry["session_id"]:
+            sessions = state["sessions"]
+            sessions[entry["session_id"]] = entry
+            if len(sessions) > 20:
+                ordered = sorted(
+                    sessions.items(),
+                    key=lambda kv: str((kv[1] or {}).get("ts", "")),
+                    reverse=True,
+                )[:20]
+                state["sessions"] = dict(ordered)
+        try:
+            atomic_write(cp_file, json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n")
+        except OSError:
+            pass
+
+    def _load_handoff_checkpoints(self) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        path = self.home / "checkpoints" / "last-handoff.json"
+        if not path.is_file():
+            return None, {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, {}
+        if not isinstance(data, dict):
+            return None, {}
+        latest = data.get("latest") if isinstance(data.get("latest"), dict) else None
+        sessions = data.get("sessions") if isinstance(data.get("sessions"), dict) else {}
+        return latest, sessions
+
+    def pending_checkpoint(self, connection: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+        """Return the latest Stop checkpoint when no newer handoff supersedes it.
+        For the same session, trailing Stops matching the handoff workspace digest
+        are suppressed while subsequent edits still surface."""
+        path = self.home / "checkpoints" / "pending.jsonl"
+        if not path.is_file():
+            return None
+        entry: dict[str, Any] | None = None
+        try:
+            size = path.stat().st_size
+            if size == 0:
+                return None
+            with path.open("rb") as handle:
+                if size > 16384:
+                    handle.seek(size - 16384)
+                chunk = handle.read().decode("utf-8", errors="ignore")
+            for line in reversed(chunk.splitlines()):
+                text = line.strip()
+                if not text:
+                    continue
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and parsed.get("ts"):
+                    entry = parsed
+                    break
+        except (OSError, ValueError):
+            return None
+        if entry is None:
+            return None
+        files = [str(f) for f in (entry.get("changed_files") or []) if str(f).strip()]
+        session_id = str(entry.get("session_id") or "").strip()
+        if not files and (entry.get("git_checked") or not session_id):
+            return None
+        try:
+            cp_time = parse_time(str(entry["ts"]))
+        except ValueError:
+            return None
+        cp_digest = str(entry.get("state_digest") or "")
+        cp_time_sec = cp_time.replace(microsecond=0)
+        latest_ho, session_hos = self._load_handoff_checkpoints()
+        ho_snap = session_hos.get(session_id) if session_id else None
+        if not isinstance(ho_snap, dict):
+            ho_snap = None
+        ho_snap_time: datetime | None = None
+        if ho_snap and ho_snap.get("ts"):
+            try:
+                ho_snap_time = parse_time(str(ho_snap["ts"]))
+            except ValueError:
+                ho_snap_time = None
+
+        def same_session_suppressed(snap: dict[str, Any], snap_time: datetime | None) -> bool:
+            if snap_time is not None and cp_time < snap_time:
+                return True
+            ho_digest = str(snap.get("state_digest") or "")
+            if cp_digest and ho_digest:
+                return cp_digest == ho_digest
+            if snap.get("git_checked") and not (snap.get("changed_files") or []) and files:
+                return False
+            ho_files = [str(f) for f in (snap.get("changed_files") or []) if str(f).strip()]
+            if ho_files and files:
+                return set(files).issubset(set(ho_files))
+            return True
+
+        def is_superseded(conn: sqlite3.Connection) -> bool:
+            rows = conn.execute(
+                "SELECT id, created_at, session_id FROM records "
+                "WHERE kind = 'handoff' AND status IN ('active', 'archived') "
+                "ORDER BY rowid DESC LIMIT 20"
+            ).fetchall()
+            latest_ho_time: datetime | None = None
+            if latest_ho and latest_ho.get("ts"):
+                try:
+                    latest_ho_time = parse_time(str(latest_ho["ts"]))
+                except ValueError:
+                    latest_ho_time = None
+            for row in rows:
+                row_session = str(row["session_id"] or "").strip()
+                try:
+                    row_time = parse_time(str(row["created_at"]))
+                except ValueError:
+                    row_time = None
+                if session_id and row_session == session_id:
+                    if ho_snap is not None and (
+                        row["id"] == ho_snap.get("handoff_id")
+                        or (ho_snap_time is not None and row_time is not None and row_time <= ho_snap_time)
+                    ):
+                        if same_session_suppressed(ho_snap, ho_snap_time):
+                            return True
+                        continue
+                    return True
+                if row_time is None:
+                    continue
+                if row_time > cp_time_sec:
+                    return True
+                if row_time == cp_time_sec:
+                    if (
+                        latest_ho is not None
+                        and row["id"] == latest_ho.get("handoff_id")
+                        and latest_ho_time is not None
+                    ):
+                        if latest_ho_time >= cp_time:
+                            return True
+                        continue
+                        return True
+            if ho_snap is not None and same_session_suppressed(ho_snap, ho_snap_time):
+                return True
+            return False
+
+        if connection is not None:
+            return None if is_superseded(connection) else entry
+        with self._connect() as conn:
+            return None if is_superseded(conn) else entry
+
+    @staticmethod
+    def _format_checkpoint_line(checkpoint: dict[str, Any]) -> str:
+        ts = str(checkpoint.get("ts") or "")[:19].replace("T", " ")
+        source_parts = [str(part) for part in (checkpoint.get("client"), checkpoint.get("event")) if part]
+        source = "/".join(source_parts) or "hook"
+        files = [str(item) for item in (checkpoint.get("changed_files") or []) if item]
+        total = int(checkpoint.get("changed_count") or len(files))
+        if files:
+            shown = ", ".join(files[:5])
+            suffix = f" 等 {total} 个" if total > 5 else ""
+            return f"- 未交接断点 {ts} ({source}) · 改动 {shown}{suffix}"
+        sid = str(checkpoint.get("session_id") or "")[:24]
+        return f"- 未交接断点 {ts} ({source}) · 会话 {sid}"
+
     # -- 投影文件 -------------------------------------------------------
 
     @contextlib.contextmanager
@@ -2667,7 +2880,9 @@ class MemoryStore:
         if tasks is None:
             tasks = self.list_tasks()
         config = self.config()
-        self._write_now(records, tasks, int(config.get("now_budget", DEFAULT_NOW_BUDGET)))
+        checkpoint = self.pending_checkpoint(connection)
+        self._write_now(records, tasks, int(config.get("now_budget", DEFAULT_NOW_BUDGET)),
+                        checkpoint=checkpoint)
         self._write_memory_index(records)
         self._write_board(tasks)
         self._write_handoff(records, tasks)
@@ -2696,9 +2911,11 @@ class MemoryStore:
         )
         records = [self._row_to_record(row) for row in rows]
         budget = int(self.config().get("now_budget", DEFAULT_NOW_BUDGET))
-        return self._write_now(records, tasks, budget)
+        checkpoint = self.pending_checkpoint(connection)
+        return self._write_now(records, tasks, budget, checkpoint=checkpoint)
 
-    def _write_now(self, records: Sequence[MemoryRecord], tasks: Sequence[Task], budget: int) -> str:
+    def _write_now(self, records: Sequence[MemoryRecord], tasks: Sequence[Task], budget: int,
+                   *, checkpoint: dict[str, Any] | None = None) -> str:
         """生成有字符上限的项目概览。"""
         lines = ["# NOW — 项目概览\n"]
         lines.append(f"> 生成于 {utc_now()} · 事实源 `.agent-memory/records/` · 由 `memory.py index` 重建，勿手改\n")
@@ -2747,6 +2964,9 @@ class MemoryStore:
         if handoff:
             lines.append(f"\n## 最近交接（任务 {handoff.task_id}）\n")
             lines.append(f"- {handoff_digest(handoff.body, 420)}\n")
+        if checkpoint is not None:
+            lines.append("\n## 未交接断点\n")
+            lines.append(f"{self._format_checkpoint_line(checkpoint)}\n")
 
         decisions = sorted(
             (record for record in self._active(records) if record.kind == "decision"),

@@ -136,9 +136,10 @@ PROFILES = {
     "claude-code": _profile("2026-12 文档", "本地 Claude Code CLI", ".mcp.json", "mcpServers",
         ".claude/skills 薄入口；兼容目录可能重复发现", ["CLAUDE.md"],
         ["https://code.claude.com/docs/en/mcp", "https://code.claude.com/docs/en/skills", "https://code.claude.com/docs/en/hooks"],
-        shim=".claude/skills/project-memory/SKILL.md", injection="仅生成本地 SessionStart hook；加载和模型调用未验证"),
+        shim=".claude/skills/project-memory/SKILL.md", injection="生成本地 SessionStart 与 Stop hook；加载和模型调用未验证"),
     "codex": _profile("2026-12 文档", "Codex CLI / 受信任项目", ".codex/config.toml", "toml",
         ".agents/skills", [], ["https://developers.openai.com/codex/mcp", "https://developers.openai.com/codex/skills", "https://developers.openai.com/codex/config-reference"],
+        injection="生成本地 Stop hook（.codex/hooks.json）；需项目信任与 /hooks 审核，加载和模型调用未验证",
         reason="项目信任由用户管理；不修改 trust、sandbox 或 approval"),
     "cursor": _profile("2026-12 Agents Window 文档", "本地 Agents Window；未验证 Terminal/Cloud", ".cursor/mcp.json", "mcpServers",
         ".agents/skills", [".cursor/rules/agent-memory.mdc"],
@@ -236,6 +237,9 @@ def paths(selected: Sequence[str]) -> list[str]:
         if name == "claude-code":
             result.extend([".claude/settings.local.json", ".claude/settings.json",
                            ".agent-memory/integrations/claude-code.hook.json"])
+        if name == "codex":
+            result.extend([".codex/hooks.json",
+                           ".agent-memory/integrations/codex.hook.json"])
     return list(dict.fromkeys(result))
 
 
@@ -323,6 +327,24 @@ def load_manifest(root: Path) -> dict[str, Any]:
     if not isinstance(data.get("clients", {}).get("entries", {}), dict):
         raise ValueError("manual: clients.entries 安装清单损坏")
     return data
+
+
+def _merge_hook_event(hooks: dict[str, Any], event_name: str, desired: dict[str, Any], previous: Any) -> None:
+    entries = hooks.setdefault(event_name, [])
+    if not isinstance(entries, list):
+        raise ValueError(f"{event_name} 必须是 list")
+    found = False
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("hooks", []), list):
+            raise ValueError(f"未知 {event_name} 结构")
+        for index, hook in enumerate(item.get("hooks", [])):
+            if hook == desired or (previous is not None and hook == previous):
+                item["hooks"][index] = desired
+                found = True
+            elif isinstance(hook, dict) and "hook.py" in str(hook.get("command", "")):
+                raise ValueError(f"已有自定义 {event_name} hook.py 命令；人工合并")
+    if not found:
+        entries.append({"hooks": [desired]})
 
 
 def plan(root: Path, selected: Sequence[str], manifest: dict[str, Any]) -> dict[str, Any]:
@@ -460,10 +482,17 @@ def plan(root: Path, selected: Sequence[str], manifest: dict[str, Any]) -> dict[
 
     if "claude-code" in selected:
         relative = ".claude/settings.local.json"
-        argv = [str(Path(sys.executable).resolve()), "-I", "-B", "-X", "utf8",
-                str(root / ".agent-memory/hook.py"), "--client", "claude-code"]
-        command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
-        desired = {"type": "command", "command": command, "timeout": 20}
+        base_argv = [str(Path(sys.executable).resolve()), "-I", "-B", "-X", "utf8",
+                     str(root / ".agent-memory/hook.py"), "--client", "claude-code"]
+        start_cmd = subprocess.list2cmdline(base_argv) if os.name == "nt" else shlex.join(base_argv)
+        stop_argv = [*base_argv, "--event", "Stop"]
+        stop_cmd = subprocess.list2cmdline(stop_argv) if os.name == "nt" else shlex.join(stop_argv)
+        desired_start = {"type": "command", "command": start_cmd, "timeout": 20}
+        desired_stop = {"type": "command", "command": stop_cmd, "timeout": 10}
+        desired_map = {"SessionStart": desired_start, "Stop": desired_stop}
+        prev_entry = wiring.get(relative)
+        prev_start = prev_entry.get("SessionStart") if isinstance(prev_entry, dict) and "SessionStart" in prev_entry else prev_entry
+        prev_stop = prev_entry.get("Stop") if isinstance(prev_entry, dict) and "Stop" in prev_entry else None
         try:
             shared = root / ".claude/settings.json"
             if shared.exists():
@@ -479,28 +508,52 @@ def plan(root: Path, selected: Sequence[str], manifest: dict[str, Any]) -> dict[
             hooks = data.setdefault("hooks", {})
             if not isinstance(hooks, dict):
                 raise ValueError("hooks 必须是 object")
-            starts = hooks.setdefault("SessionStart", [])
-            if not isinstance(starts, list):
-                raise ValueError("SessionStart 必须是 list")
-            found = False
-            for item in starts:
-                if not isinstance(item, dict) or not isinstance(item.get("hooks", []), list):
-                    raise ValueError("未知 SessionStart 结构")
-                for index, hook in enumerate(item.get("hooks", [])):
-                    if hook == desired or (wiring.get(relative) is not None and hook == wiring[relative]):
-                        item["hooks"][index] = desired
-                        found = True
-                    elif isinstance(hook, dict) and "hook.py" in str(hook.get("command", "")):
-                        raise ValueError("已有自定义 hook.py 命令；人工合并")
-            if not found:
-                starts.append({"hooks": [desired]})
+            _merge_hook_event(hooks, "SessionStart", desired_start, prev_start)
+            _merge_hook_event(hooks, "Stop", desired_stop, prev_stop)
             stage(relative, raw if path.exists() and data == before else _json(data), "hook")
-            wiring[relative] = desired
+            wiring[relative] = desired_map
             wired.append(relative)
         except (OSError, UnicodeError, ValueError, TypeError) as error:
             conflict(relative, error, "hook")
             template(".agent-memory/integrations/claude-code.hook.json",
-                     _json({"hooks": {"SessionStart": [{"hooks": [desired]}]}}), "snippet")
+                     _json({"hooks": {
+                         "SessionStart": [{"hooks": [desired_start]}],
+                         "Stop": [{"hooks": [desired_stop]}],
+                     }}), "snippet")
+
+    if "codex" in selected:
+        relative = ".codex/hooks.json"
+        codex_argv = [str(Path(sys.executable).resolve()), "-I", "-B", "-X", "utf8",
+                      str(root / ".agent-memory/hook.py"), "--client", "codex", "--event", "Stop"]
+        codex_cmd = subprocess.list2cmdline(codex_argv) if os.name == "nt" else shlex.join(codex_argv)
+        desired_codex_stop: dict[str, Any] = {
+            "type": "command",
+            "command": codex_cmd,
+            "timeout": 10,
+            "statusMessage": "Saving memory checkpoint",
+        }
+        if os.name == "nt":
+            desired_codex_stop["commandWindows"] = codex_cmd
+        prev_codex = wiring.get(relative)
+        prev_codex_stop = prev_codex.get("Stop") if isinstance(prev_codex, dict) and "Stop" in prev_codex else prev_codex
+        try:
+            path = root / relative
+            raw = _text(path) if path.exists() else ""
+            data = json.loads(raw) if path.exists() else {}
+            if not isinstance(data, dict):
+                raise ValueError("hooks JSON root 必须是 object")
+            before = copy.deepcopy(data)
+            hooks = data.setdefault("hooks", {})
+            if not isinstance(hooks, dict):
+                raise ValueError("hooks 必须是 object")
+            _merge_hook_event(hooks, "Stop", desired_codex_stop, prev_codex_stop)
+            stage(relative, raw if path.exists() and data == before else _json(data), "hook")
+            wiring[relative] = {"Stop": desired_codex_stop}
+            wired.append(relative)
+        except (OSError, UnicodeError, ValueError, TypeError) as error:
+            conflict(relative, error, "hook")
+            template(".agent-memory/integrations/codex.hook.json",
+                     _json({"hooks": {"Stop": [{"hooks": [desired_codex_stop]}]}}), "snippet")
 
     old_profiles = client_state.get("profiles", [])
     if not isinstance(old_profiles, list):

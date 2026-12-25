@@ -5,6 +5,7 @@
 .agent-memory/events/
 .agent-memory/archive/
 .agent-memory/versions/
+.agent-memory/checkpoints/
 
 # Derived index, locks, and generated projections.
 .agent-memory/index.sqlite3
@@ -53,6 +54,7 @@ htmlcov/
 # Project-scoped client adapters contain local executable/server paths.
 # Keep portable rules and SKILL.md files under these folders publishable.
 .codex/config.toml
+.codex/hooks.json
 .cursor/mcp.json
 .gemini/settings.json
 .kimi-code/mcp.json

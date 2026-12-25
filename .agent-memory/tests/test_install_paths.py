@@ -188,10 +188,10 @@ class InstallPathTests(unittest.TestCase):
                 "index.sqlite3", "index.sqlite3-journal", "index.sqlite3-wal", "index.sqlite3-shm",
                 "PROTOCOL.md", "POLICY.md", "README.md", "NOW.md", "MEMORY.md", "BOARD.md",
                 "HANDOFF.md", "CURRENT.json", "records/fixture.md", "tasks/fixture.json",
-                "events/fixture.jsonl", "versions/nested/fixture.md",
+                "events/fixture.jsonl", "versions/nested/fixture.md", "checkpoints/pending.jsonl",
             )),
             "memory.py", "agent-memory", "agent-memory.cmd", *memory.ENTRY_FILES,
-            ".mcp.json", ".claude/settings.local.json", ".claude/settings.json",
+            ".mcp.json", ".claude/settings.local.json", ".claude/settings.json", ".codex/hooks.json",
         ]
         for relative in relatives:
             with self.subTest(path=relative):

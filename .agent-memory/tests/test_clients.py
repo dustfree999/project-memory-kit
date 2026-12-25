@@ -643,18 +643,51 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.subprocess_cli(self.root / "memory.py", "verify").returncode, 0)
 
     def test_hook_only_for_claude_and_other_settings_preserved(self):
-        self.install("codex,cursor,gemini-cli,copilot,roo,kimi-code,kimi,cline")
+        self.install("cursor,gemini-cli,copilot,roo,kimi-code,kimi,cline")
         self.assertFalse((self.root / ".claude/settings.local.json").exists())
+        self.assertFalse((self.root / ".codex/hooks.json").exists())
         original = {"custom": 7, "hooks": {"Stop": [], "SessionStart": [{"hooks": [{"type": "command", "command": "FICTIONAL"}]}]}}
         self.write(".claude/settings.local.json", json.dumps(original))
         self.apply("claude-code")
         actual = self.json(".claude/settings.local.json")
         self.assertEqual(actual["custom"], 7)
-        self.assertEqual(actual["hooks"]["Stop"], [])
+        self.assertEqual(len(actual["hooks"]["Stop"]), 1)
+        self.assertIn("--event Stop", actual["hooks"]["Stop"][0]["hooks"][0]["command"])
         self.assertEqual(actual["hooks"]["SessionStart"][0], original["hooks"]["SessionStart"][0])
         before = self.snapshot()
         self.apply("claude-code")
         self.assertEqual(self.snapshot(), before)
+
+    def test_codex_stop_hook_merges_and_preserves_existing_hooks(self):
+        original = {
+            "description": "FICTIONAL codex hooks",
+            "hooks": {
+                "PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo keep"}]}],
+                "Stop": [{"hooks": [{"type": "command", "command": "echo existing-stop"}]}],
+            },
+        }
+        self.write(".codex/hooks.json", json.dumps(original))
+        self.install("codex")
+        actual = self.json(".codex/hooks.json")
+        self.assertEqual(actual["description"], "FICTIONAL codex hooks")
+        self.assertEqual(actual["hooks"]["PostToolUse"], original["hooks"]["PostToolUse"])
+        self.assertEqual(actual["hooks"]["Stop"][0], original["hooks"]["Stop"][0])
+        self.assertEqual(len(actual["hooks"]["Stop"]), 2)
+        hook_entry = actual["hooks"]["Stop"][1]["hooks"][0]
+        self.assertIn("--client codex", hook_entry["command"])
+        self.assertIn("--event Stop", hook_entry["command"])
+        before = self.snapshot()
+        self.apply("codex")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_codex_hook_conflict_preserves_file_and_writes_snippet(self):
+        original = json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python custom/hook.py"}]}]}})
+        self.write(".codex/hooks.json", original)
+        self.install()
+        report = self.apply("codex")
+        self.assertTrue(any(".codex/hooks.json" in item for item in report["manual"]))
+        self.assertEqual(self.read(".codex/hooks.json"), original)
+        self.assertTrue((self.root / ".agent-memory/integrations/codex.hook.json").is_file())
 
     def test_damaged_manifest_rejected_before_copying_anything(self):
         self.install()

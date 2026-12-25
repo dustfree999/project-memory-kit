@@ -20,6 +20,7 @@
 | `.agent-memory/versions/<id>/` | 审计证据 | `update` 改标题/正文时的旧版本 |
 | `.agent-memory/archive/<id>.md` | 归档 | `gc --apply` 搬入；不再参与检索 |
 | `.agent-memory/index.sqlite3` | 派生 | 检索索引；可删除重建 |
+| `.agent-memory/checkpoints/` | 临时断点 | `Stop` 钩子记录的未交接变更与 `handoff` 工作区摘要；可删除 |
 | `.agent-memory/.lock` | 运行时 | 写入锁文件 |
 | `.agent-memory/config.json` | 本机配置 | 预算、策略等 |
 | `.agent-memory/NOW.md` | 派生 | 热卡片，默认 ≤1400 字符 |
